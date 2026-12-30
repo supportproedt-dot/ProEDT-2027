@@ -151,14 +151,14 @@ export function AuthModal() {
 
         <div className="p-6">
           {tab === 'superadmin' ? (
-            <div className="space-y-4">
+            <div key="superadmin-panel" className="space-y-4">
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                 Accédez à la <strong>Console Super Admin</strong> pour créer, associer, sauvegarder et administrer vos bases établissements et vos liens web dédiés.
               </p>
               <AdminAuthPanel onSuccess={() => navigate('/console')} />
             </div>
           ) : (
-            <div className="space-y-4">
+            <div key="scolaire-panel" className="space-y-4">
               <p className="text-sm text-slate-600 dark:text-slate-300">
                 Élèves, parents, professeurs, vie scolaire et personnels : recherchez votre établissement pour ouvrir son portail.
               </p>
@@ -185,10 +185,16 @@ export function AuthModal() {
               </div>
               <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
                 {filtered.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-slate-500 dark:text-slate-400">
-                    {searchQuery.trim()
-                      ? `Aucun établissement trouvé pour « ${searchQuery} ».`
-                      : 'Aucun établissement publié pour le moment.'}
+                  <div key="empty-schools" className="p-6 text-center text-sm text-slate-500 dark:text-slate-400">
+                    {searchQuery.trim() ? (
+                      <span key="no-match">
+                        Aucun établissement trouvé pour « {searchQuery} ».
+                      </span>
+                    ) : (
+                      <span key="no-schools">
+                        Aucun établissement publié pour le moment.
+                      </span>
+                    )}
                   </div>
                 ) : (
                   filtered.map((school) => (
@@ -208,7 +214,7 @@ export function AuthModal() {
                             {school.name}
                           </div>
                           <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                            {school.type} · {school.city}{school.postalCode ? ` (${school.postalCode})` : ''}
+                            {`${school.type} · ${school.city}${school.postalCode ? ` (${school.postalCode})` : ''}`}
                           </div>
                         </div>
                       </div>
