@@ -224,6 +224,229 @@ export function isBirthdayOnDate(birthDateIso: string | undefined, targetIsoDate
   return bParts[1] === tParts[1] && bParts[2] === tParts[2];
 }
 
+export const DURATION_PRESETS: Array<{ label: string; minutes: number }> = [
+  { label: '30 min', minutes: 30 },
+  { label: '45 min', minutes: 45 },
+  { label: '1h', minutes: 60 },
+  { label: '1h30', minutes: 90 },
+  { label: '2h', minutes: 120 },
+  { label: '2h30', minutes: 150 },
+  { label: '3h', minutes: 180 },
+];
+
+export function computeDurationMinutes(startTime: string, endTime: string): number {
+  const diff = timeToMinutes(endTime) - timeToMinutes(startTime);
+  return diff > 0 ? diff : 55;
+}
+
+export function getIsoWeekRange(isoDate: string): { startIso: string; endIso: string } | null {
+  if (!isoDate) return null;
+  const d = new Date(`${isoDate}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return null;
+  const jsDay = d.getDay() || 7; // Mon=1 .. Sun=7
+  const mon = new Date(d);
+  mon.setDate(d.getDate() - (jsDay - 1));
+  const fri = new Date(mon);
+  fri.setDate(mon.getDate() + 4);
+  const fmt = (dt: Date) =>
+    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  return { startIso: fmt(mon), endIso: fmt(fri) };
+}
+
+export function timesOverlap(
+  startA: string,
+  endA: string,
+  startB: string,
+  endB: string
+): boolean {
+  const sA = timeToMinutes(startA);
+  const eA = timeToMinutes(endA);
+  const sB = timeToMinutes(startB);
+  const eB = timeToMinutes(endB);
+  return sA < eB && sB < eA;
+}
+
+export function weekTypesConflict(a: 'AB' | 'A' | 'B' = 'AB', b: 'AB' | 'A' | 'B' = 'AB'): boolean {
+  if (a === 'AB' || b === 'AB') return true;
+  return a === b;
+}
+
+export function isRoomBusyAtSlot(
+  roomName: string,
+  day: SchoolDay,
+  startTime: string,
+  endTime: string,
+  weekType: 'AB' | 'A' | 'B',
+  schedule: ScheduleSlot[],
+  excludeSlotId?: string,
+  exceptionDate?: string
+): ScheduleSlot | null {
+  const target = roomName.trim().toLowerCase();
+  if (!target) return null;
+  for (const s of schedule) {
+    if (excludeSlotId && s.id === excludeSlotId) continue;
+    if (s.day !== day) continue;
+    if (s.status === 'cancelled' && (!s.cancelledDates || s.cancelledDates.length === 0)) continue;
+    if (exceptionDate && s.cancelledDates && s.cancelledDates.includes(exceptionDate)) continue;
+    if (s.isExceptional && exceptionDate && s.exceptionDate && s.exceptionDate !== exceptionDate) {
+      continue;
+    }
+    if (!weekTypesConflict(weekType, s.weekType || 'AB')) continue;
+    const usedRoom = (s.replacementRoom || s.roomName || '').trim().toLowerCase();
+    if (usedRoom !== target) continue;
+    if (timesOverlap(startTime, endTime, s.startTime, s.endTime)) {
+      return s;
+    }
+  }
+  return null;
+}
+
+export interface AutoRoomResult {
+  room: string;
+  source: 'subject' | 'teacher' | 'history' | 'fallback' | 'default';
+  fallbackUsed: boolean;
+  preferredRoom?: string;
+  conflictLabel?: string;
+}
+
+/**
+ * Assigns a room automatically with priority:
+ * 1. Subject's defaultRoom (if free)
+ * 2. Teacher's defaultRoom (if free)
+ * 3. Most-used room for that subject / teacher (if free)
+ * 4. First FREE room on the overlapping time slot & week type
+ */
+export function autoPickRoomSmart(opts: {
+  subjectName: string;
+  teacherName: string;
+  day: SchoolDay;
+  startTime: string;
+  endTime: string;
+  weekType?: 'AB' | 'A' | 'B';
+  roster: RosterItem[];
+  schedule: ScheduleSlot[];
+  excludeSlotId?: string;
+  exceptionDate?: string;
+}): AutoRoomResult {
+  const {
+    subjectName,
+    teacherName,
+    day,
+    startTime,
+    endTime,
+    weekType = 'AB',
+    roster,
+    schedule,
+    excludeSlotId,
+    exceptionDate,
+  } = opts;
+
+  const rooms = roster.filter((r) => r.kind === 'room');
+  const sLower = (subjectName || '').trim().toLowerCase();
+  const tLower = (teacherName || '').trim().toLowerCase();
+
+  const subjectItem = sLower
+    ? roster.find((r) => r.kind === 'subject' && r.name.trim().toLowerCase() === sLower)
+    : undefined;
+  const teacherItem = tLower
+    ? roster.find((r) => r.kind === 'teacher' && r.name.trim().toLowerCase() === tLower)
+    : undefined;
+
+  const candidates: Array<{ room: string; source: AutoRoomResult['source'] }> = [];
+  if (subjectItem?.defaultRoom) {
+    candidates.push({ room: subjectItem.defaultRoom, source: 'subject' });
+  }
+  if (teacherItem?.defaultRoom) {
+    candidates.push({ room: teacherItem.defaultRoom, source: 'teacher' });
+  }
+
+  // Most frequently used room for this subject, then teacher
+  const subjectCounts = new Map<string, number>();
+  const teacherCounts = new Map<string, number>();
+  for (const s of schedule) {
+    if (!s.roomName) continue;
+    if (sLower && s.subject.trim().toLowerCase() === sLower) {
+      subjectCounts.set(s.roomName, (subjectCounts.get(s.roomName) || 0) + 1);
+    }
+    if (tLower && s.teacherName.trim().toLowerCase() === tLower) {
+      teacherCounts.set(s.roomName, (teacherCounts.get(s.roomName) || 0) + 1);
+    }
+  }
+  if (subjectCounts.size > 0) {
+    const best = [...subjectCounts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    candidates.push({ room: best, source: 'history' });
+  }
+  if (teacherCounts.size > 0) {
+    const best = [...teacherCounts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    candidates.push({ room: best, source: 'history' });
+  }
+
+  let firstBusyPreferred: { room: string; conflict: ScheduleSlot } | null = null;
+  const seen = new Set<string>();
+  for (const c of candidates) {
+    const key = c.room.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const busy = isRoomBusyAtSlot(
+      c.room,
+      day,
+      startTime,
+      endTime,
+      weekType,
+      schedule,
+      excludeSlotId,
+      exceptionDate
+    );
+    if (!busy) {
+      return {
+        room: c.room,
+        source: c.source,
+        fallbackUsed: false,
+        preferredRoom: c.room,
+      };
+    }
+    if (!firstBusyPreferred) {
+      firstBusyPreferred = { room: c.room, conflict: busy };
+    }
+  }
+
+  // Fallback: first FREE room in roster
+  const freeRoom = rooms.find(
+    (r) =>
+      !isRoomBusyAtSlot(
+        r.name,
+        day,
+        startTime,
+        endTime,
+        weekType,
+        schedule,
+        excludeSlotId,
+        exceptionDate
+      )
+  );
+  if (freeRoom) {
+    return {
+      room: freeRoom.name,
+      source: 'fallback',
+      fallbackUsed: Boolean(firstBusyPreferred),
+      preferredRoom: firstBusyPreferred?.room,
+      conflictLabel: firstBusyPreferred
+        ? `${firstBusyPreferred.room} occupée (${firstBusyPreferred.conflict.subject} ${firstBusyPreferred.conflict.className}) → ${freeRoom.name} libre`
+        : undefined,
+    };
+  }
+
+  return {
+    room: firstBusyPreferred?.room || rooms[0]?.name || 'Salle 101',
+    source: 'default',
+    fallbackUsed: Boolean(firstBusyPreferred),
+    preferredRoom: firstBusyPreferred?.room,
+    conflictLabel: firstBusyPreferred
+      ? `Aucune autre salle libre — ${firstBusyPreferred.room} occupée par ${firstBusyPreferred.conflict.subject}`
+      : undefined,
+  };
+}
+
 export function autoPickRoomForTeacher(
   teacherName: string,
   day: SchoolDay,
@@ -231,38 +454,16 @@ export function autoPickRoomForTeacher(
   roster: RosterItem[],
   schedule: ScheduleSlot[]
 ): string {
-  const rooms = roster.filter((r) => r.kind === 'room');
-  const teacher = roster.find(
-    (r) =>
-      r.kind === 'teacher' &&
-      r.name.toLowerCase() === (teacherName || '').trim().toLowerCase()
-  );
-  if (teacher?.defaultRoom) return teacher.defaultRoom;
-
-  // Most frequently used room by this teacher
-  const counts = new Map<string, number>();
-  for (const s of schedule) {
-    if (
-      s.teacherName.toLowerCase() === (teacherName || '').trim().toLowerCase() &&
-      s.roomName
-    ) {
-      counts.set(s.roomName, (counts.get(s.roomName) || 0) + 1);
-    }
-  }
-  if (counts.size > 0) {
-    const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-    return sorted[0][0];
-  }
-
-  // First free room at this day/time
-  const occupied = new Set(
-    schedule
-      .filter((s) => s.day === day && s.startTime === startTime && s.status !== 'cancelled')
-      .map((s) => s.roomName.toLowerCase())
-  );
-  const free = rooms.find((r) => !occupied.has(r.name.toLowerCase()));
-  if (free) return free.name;
-  return rooms[0]?.name || 'Salle 101';
+  return autoPickRoomSmart({
+    subjectName: '',
+    teacherName,
+    day,
+    startTime,
+    endTime: minutesToTime(timeToMinutes(startTime) + 55),
+    weekType: 'AB',
+    roster,
+    schedule,
+  }).room;
 }
 
 export const GRADE_STATUS_LABELS: Record<GradeStatus, string> = {

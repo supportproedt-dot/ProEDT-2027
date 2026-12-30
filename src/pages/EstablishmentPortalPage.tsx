@@ -1227,18 +1227,20 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
 
         {/* Body Content */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-6">
-          {/* Print-only Header */}
-          <div className="print-only mb-4 pb-3 border-b border-slate-300 flex items-end justify-between">
-            <div>
-              <h1 className="text-xl font-bold text-slate-900">{est.name}</h1>
-              <p className="text-xs text-slate-600">
-                {est.type} · {est.city} · Année scolaire {est.academicYear}
-              </p>
+          {/* Print-only Header (hidden on EDT tab which uses its own dedicated header & footer) */}
+          {activeNav !== 'ressources' && (
+            <div className="print-only mb-4 pb-3 border-b border-slate-300 flex items-end justify-between">
+              <div>
+                <h1 className="text-xl font-bold text-slate-900">{est.name}</h1>
+                <p className="text-xs text-slate-600">
+                  {est.type} · {est.city} · Année scolaire {est.academicYear}
+                </p>
+              </div>
+              <div className="text-xs text-slate-500">
+                Imprimé le {new Date().toLocaleDateString('fr-FR')}
+              </div>
             </div>
-            <div className="text-xs text-slate-500">
-              Imprimé le {new Date().toLocaleDateString('fr-FR')}
-            </div>
-          </div>
+          )}
 
           {/* Read-only preview notice when signed out */}
           {!user && (

@@ -36,12 +36,19 @@ html {
   display: none;
 }
 
+.print-only-flex {
+  display: none;
+}
+
 @media print {
   .no-print {
     display: none !important;
   }
   .print-only {
     display: block !important;
+  }
+  .print-only-flex {
+    display: flex !important;
   }
   body {
     background: #ffffff !important;

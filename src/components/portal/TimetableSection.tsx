@@ -25,13 +25,17 @@ import type {
   WeekType,
 } from '../../types/proedt';
 import {
+  DURATION_PRESETS,
   SCHOOL_DAYS,
-  autoPickRoomForTeacher,
+  autoPickRoomSmart,
+  computeDurationMinutes,
   formatTeacherInitials,
+  getIsoWeekRange,
   getSchoolDayFromIsoDate,
   getTodayIso,
   isSlotCancelledOnDate,
   isWednesdayAfternoon,
+  minutesToTime,
   timeToMinutes,
 } from '../../lib/portalUtils';
 
@@ -133,6 +137,10 @@ export function TimetableSection({
   const [slotModal, setSlotModal] = useState<Partial<ScheduleSlot> | null>(null);
   const [slotIsEdit, setSlotIsEdit] = useState(false);
   const [cancelDateInput, setCancelDateInput] = useState<string>(getTodayIso());
+  const [autoRoomHint, setAutoRoomHint] = useState<{
+    text: string;
+    isFallback: boolean;
+  } | null>(null);
 
   // Print modal
   const [printOpen, setPrintOpen] = useState(false);
@@ -144,7 +152,7 @@ export function TimetableSection({
     weekMode: 'AB',
     showRooms: true,
     showInitials: settings.showTeacherInitials,
-    showLegend: true,
+    showLegend: false,
     colorMode: 'color',
   });
 
@@ -199,16 +207,31 @@ export function TimetableSection({
   const activeWeekFilter = printActive ? printOpts.weekMode : weekMode;
 
   const filteredSlots = useMemo(() => {
+    const weekRange = getIsoWeekRange(refDateIso);
     return schedule.filter((s) => {
       if (filterMode === 'class' && filterValue && s.className !== filterValue) return false;
       if (filterMode === 'teacher' && filterValue && s.teacherName !== filterValue) return false;
       if (filterMode === 'room' && filterValue && s.roomName !== filterValue) return false;
+
       const wt = s.weekType || 'AB';
+      if (activeWeekFilter === 'AB') {
+        // Annual mode: ONLY recurring annual courses (NO exceptional courses)
+        if (s.isExceptional) return false;
+        return true;
+      }
+
+      // Week mode (A or B): ONLY selected week + matching exceptional courses
+      if (s.isExceptional) {
+        if (s.exceptionDate && weekRange) {
+          return s.exceptionDate >= weekRange.startIso && s.exceptionDate <= weekRange.endIso;
+        }
+        return wt === 'AB' || wt === activeWeekFilter;
+      }
       if (activeWeekFilter === 'A' && wt === 'B') return false;
       if (activeWeekFilter === 'B' && wt === 'A') return false;
       return true;
     });
-  }, [schedule, filterMode, filterValue, activeWeekFilter]);
+  }, [schedule, filterMode, filterValue, activeWeekFilter, refDateIso]);
 
   const timeSlots = useMemo(() => {
     return [...settings.timeSlots].sort(
@@ -240,6 +263,42 @@ export function TimetableSection({
     return map;
   }, [filteredSlots, timeSlots]);
 
+  const applySmartRoom = (draft: Partial<ScheduleSlot>) => {
+    const res = autoPickRoomSmart({
+      subjectName: draft.subject || '',
+      teacherName: draft.teacherName || '',
+      day: (draft.day as SchoolDay) || 'Lundi',
+      startTime: draft.startTime || '08:00',
+      endTime: draft.endTime || '08:55',
+      weekType: (draft.weekType as WeekType) || 'AB',
+      roster,
+      schedule,
+      excludeSlotId: draft.id,
+      exceptionDate: draft.isExceptional ? draft.exceptionDate : undefined,
+    });
+    if (res.conflictLabel) {
+      setAutoRoomHint({ text: res.conflictLabel, isFallback: true });
+    } else if (res.source === 'subject') {
+      setAutoRoomHint({
+        text: `Salle associée à la matière : ${res.room}`,
+        isFallback: false,
+      });
+    } else if (res.source === 'teacher') {
+      setAutoRoomHint({
+        text: `Salle habituelle du professeur : ${res.room}`,
+        isFallback: false,
+      });
+    } else if (res.source === 'fallback') {
+      setAutoRoomHint({
+        text: `Salle libre sélectionnée : ${res.room}`,
+        isFallback: false,
+      });
+    } else {
+      setAutoRoomHint(null);
+    }
+    return res.room;
+  };
+
   const openCreateModal = (
     day: SchoolDay,
     startTime: string,
@@ -253,23 +312,31 @@ export function TimetableSection({
         : canEditOwnOnly && currentTeacherName
           ? currentTeacherName
           : teachers[0]?.name || 'À définir';
-    const pickedRoom = autoPickRoomForTeacher(defaultTeacher, day, startTime, roster, schedule);
-    setSlotIsEdit(false);
-    setSlotModal({
+    const defaultSubject = subjects[0]?.name || 'Mathématiques';
+    const initialDraft: Partial<ScheduleSlot> = {
       day,
       startTime,
       endTime,
       className:
         filterMode === 'class' && filterValue ? filterValue : classes[0]?.name || '6ème A',
-      subject: subjects[0]?.name || 'Mathématiques',
+      subject: defaultSubject,
       teacherName: defaultTeacher,
-      roomName: filterMode === 'room' && filterValue ? filterValue : pickedRoom,
       status: 'normal',
       weekType: wt,
+      isExceptional: false,
+      exceptionDate: refDateIso,
       cancelledDates: [],
+      color: subjectColorMap.get(defaultSubject.toLowerCase()) || '',
       note: '',
       replacementTeacher: '',
       replacementRoom: '',
+    };
+    const pickedRoom =
+      filterMode === 'room' && filterValue ? filterValue : applySmartRoom(initialDraft);
+    setSlotIsEdit(false);
+    setSlotModal({
+      ...initialDraft,
+      roomName: pickedRoom,
     });
     setCancelDateInput(refDateIso);
   };
@@ -280,9 +347,12 @@ export function TimetableSection({
       return;
     }
     setSlotIsEdit(true);
+    setAutoRoomHint(null);
     setSlotModal({
       ...slot,
       weekType: slot.weekType || 'AB',
+      isExceptional: Boolean(slot.isExceptional),
+      exceptionDate: slot.exceptionDate || refDateIso,
       cancelledDates: slot.cancelledDates ? [...slot.cancelledDates] : [],
     });
     setCancelDateInput(refDateIso);
@@ -330,9 +400,20 @@ export function TimetableSection({
         teacherName: clipboardSlot.teacherName,
         roomName:
           clipboardSlot.roomName ||
-          autoPickRoomForTeacher(clipboardSlot.teacherName, day, startTime, roster, schedule),
+          autoPickRoomSmart({
+            subjectName: clipboardSlot.subject,
+            teacherName: clipboardSlot.teacherName,
+            day,
+            startTime,
+            endTime,
+            weekType: wt === 'AB' ? clipboardSlot.weekType || 'AB' : wt,
+            roster,
+            schedule,
+          }).room,
         status: 'normal',
         weekType: wt === 'AB' ? clipboardSlot.weekType || 'AB' : wt,
+        isExceptional: Boolean(clipboardSlot.isExceptional),
+        exceptionDate: clipboardSlot.isExceptional ? clipboardSlot.exceptionDate || refDateIso : undefined,
         cancelledDates: [],
         color: clipboardSlot.color || '',
         note: clipboardSlot.note || '',
@@ -432,15 +513,22 @@ export function TimetableSection({
         teacherName: slotModal.teacherName?.trim() || 'À définir',
         roomName:
           slotModal.roomName?.trim() ||
-          autoPickRoomForTeacher(
-            slotModal.teacherName || '',
-            (slotModal.day as SchoolDay) || 'Lundi',
-            slotModal.startTime || '08:00',
+          autoPickRoomSmart({
+            subjectName: slotModal.subject || '',
+            teacherName: slotModal.teacherName || '',
+            day: (slotModal.day as SchoolDay) || 'Lundi',
+            startTime: slotModal.startTime || '08:00',
+            endTime: slotModal.endTime || '08:55',
+            weekType: (slotModal.weekType as WeekType) || 'AB',
             roster,
-            schedule
-          ),
+            schedule,
+            excludeSlotId: slotModal.id,
+            exceptionDate: slotModal.isExceptional ? slotModal.exceptionDate : undefined,
+          }).room,
         status: (slotModal.status as SlotStatus) || 'normal',
         weekType: (slotModal.weekType as WeekType) || 'AB',
+        isExceptional: Boolean(slotModal.isExceptional),
+        exceptionDate: slotModal.isExceptional ? slotModal.exceptionDate || refDateIso : '',
         cancelledDates: slotModal.cancelledDates || [],
         color: slotModal.color || subjectColorMap.get(slotModal.subject.trim().toLowerCase()) || '',
         note: slotModal.note || '',
@@ -451,6 +539,7 @@ export function TimetableSection({
       slotIsEdit
     );
     setSlotModal(null);
+    setAutoRoomHint(null);
   };
 
   const triggerPrint = () => {
@@ -484,13 +573,17 @@ export function TimetableSection({
     return `Emploi du temps — ${est.name}`;
   };
 
-  const renderSlotCard = (slot: ScheduleSlot, compact = false) => {
-    const cancelledOnDate = isSlotCancelledOnDate(slot, refDateIso);
+  const renderSlotCard = (slot: ScheduleSlot, compact = false, badgeOverride?: 'A' | 'B') => {
+    const isAnnual = activeWeekFilter === 'AB';
+    // In Annual view, hide temporary cancellations/replacements — clean recurring structure only
+    const cancelledOnDate = !isAnnual && isSlotCancelledOnDate(slot, refDateIso);
     const cancelledWholeYear =
-      slot.status === 'cancelled' && (!slot.cancelledDates || slot.cancelledDates.length === 0);
+      !isAnnual &&
+      slot.status === 'cancelled' &&
+      (!slot.cancelledDates || slot.cancelledDates.length === 0);
     const isCancelled = cancelledOnDate || cancelledWholeYear;
-    const isReplaced = slot.status === 'replaced' && !isCancelled;
-    const isRoomChanged = slot.status === 'room_changed' && !isCancelled;
+    const isReplaced = !isAnnual && slot.status === 'replaced' && !isCancelled;
+    const isRoomChanged = !isAnnual && slot.status === 'room_changed' && !isCancelled;
 
     const accentHex =
       slot.color ||
@@ -500,11 +593,15 @@ export function TimetableSection({
 
     const useInitials = printActive ? printOpts.showInitials : showInitials;
     const displayRooms = printActive ? printOpts.showRooms : showRooms;
-    const teacherDisplay = useInitials
-      ? formatTeacherInitials(slot.replacementTeacher || slot.teacherName)
+    const teacherNameShown = isAnnual
+      ? slot.teacherName
       : slot.replacementTeacher || slot.teacherName;
-    const roomDisplay = slot.replacementRoom || slot.roomName;
+    const teacherDisplay = useInitials ? formatTeacherInitials(teacherNameShown) : teacherNameShown;
+    const roomDisplay = isAnnual ? slot.roomName : slot.replacementRoom || slot.roomName;
     const isSelected = selectedSlot?.id === slot.id;
+    const cornerBadge = isAnnual
+      ? badgeOverride || (slot.weekType === 'A' || slot.weekType === 'B' ? slot.weekType : undefined)
+      : undefined;
 
     return (
       <div
@@ -540,8 +637,8 @@ export function TimetableSection({
             ? undefined
             : { borderLeftColor: accentHex, borderLeftWidth: '4px' }
         }
-        className={`h-full w-full text-left rounded-md border transition-all cursor-pointer select-none ${
-          compact ? 'p-1 text-[10px]' : 'p-1.5 text-[11px]'
+        className={`relative h-full w-full text-left rounded-md border transition-all cursor-pointer select-none ${
+          compact ? 'p-1 pb-4 text-[10px]' : 'p-1.5 text-[11px]'
         } ${
           isCancelled
             ? 'bg-red-50 dark:bg-red-950/35 border-red-300 dark:border-red-800 border-l-4 border-l-red-500'
@@ -562,26 +659,26 @@ export function TimetableSection({
           >
             {slot.subject}
           </span>
-          {(slot.weekType === 'A' || slot.weekType === 'B') && (
-            <span className="shrink-0 font-mono text-[9px] font-bold px-1 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
-              {slot.weekType}
-            </span>
-          )}
         </div>
         <div className="text-slate-600 dark:text-slate-300 truncate leading-tight mt-0.5">
           {filterMode !== 'class' && <span className="font-medium">{slot.className}</span>}
           {filterMode !== 'class' && displayRooms && ' · '}
           {displayRooms && <span className="font-mono">{roomDisplay}</span>}
         </div>
-        <div className="text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
+        <div className="text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5 pr-4">
           {teacherDisplay}
         </div>
+        {!isAnnual && slot.isExceptional && (
+          <div className="mt-0.5 text-[9.5px] font-bold text-[var(--accent-text)] truncate">
+            Exceptionnel{slot.exceptionDate ? ` · ${slot.exceptionDate}` : ''}
+          </div>
+        )}
         {isCancelled && (
           <div className="mt-0.5 text-[9.5px] font-bold text-red-700 dark:text-red-300 truncate">
             {cancelledWholeYear ? 'Annulé' : `Annulé le ${refDateIso}`}
           </div>
         )}
-        {!isCancelled && slot.cancelledDates && slot.cancelledDates.length > 0 && (
+        {!isAnnual && !isCancelled && slot.cancelledDates && slot.cancelledDates.length > 0 && (
           <div className="mt-0.5 text-[9.5px] font-medium text-amber-700 dark:text-amber-300 truncate">
             {slot.cancelledDates.length} date{slot.cancelledDates.length > 1 ? 's' : ''} annulée
             {slot.cancelledDates.length > 1 ? 's' : ''}
@@ -597,6 +694,19 @@ export function TimetableSection({
             Chgt. salle
           </div>
         )}
+        {/* Bottom-right A / B badge for superimposed/alternating courses in annual view */}
+        {cornerBadge && (
+          <span
+            translate="no"
+            className={`notranslate absolute bottom-0.5 right-1 font-mono text-[9px] font-extrabold leading-none px-1 py-0.5 rounded ${
+              cornerBadge === 'A'
+                ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900'
+                : 'bg-[var(--accent)] text-white'
+            }`}
+          >
+            {cornerBadge}
+          </span>
+        )}
       </div>
     );
   };
@@ -604,7 +714,7 @@ export function TimetableSection({
   const refDay = getSchoolDayFromIsoDate(refDateIso);
 
   return (
-    <div className="space-y-4">
+    <div translate="no" className="notranslate space-y-4">
       {/* Toolbar */}
       <div className="bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3 no-print">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -666,8 +776,9 @@ export function TimetableSection({
                 <button
                   key={m.id}
                   type="button"
+                  translate="no"
                   onClick={() => setWeekMode(m.id)}
-                  className={`px-2.5 py-1.5 font-medium cursor-pointer ${
+                  className={`notranslate px-2.5 py-1.5 font-medium cursor-pointer ${
                     weekMode === m.id
                       ? 'bg-[var(--accent)] text-white'
                       : 'bg-white dark:bg-[#0F161E] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -772,19 +883,26 @@ export function TimetableSection({
         }`}
       >
         {/* Print Header */}
-        <div className="print-only mb-2 pb-1.5 border-b border-slate-400 flex items-end justify-between">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">{renderTitle()}</h2>
-            <p className="text-[10px] text-slate-600">
-              {est.name} · {est.city} · Année {est.academicYear} ·{' '}
-              {activeWeekFilter === 'AB'
-                ? 'Annuel (Semaine A + B)'
-                : `Semaine ${activeWeekFilter}`}
-            </p>
+        <div className="print-only-flex mb-2.5 pb-2 border-b-2 border-slate-800 items-end justify-between gap-4">
+          <div className="min-w-0">
+            <div className="text-sm font-extrabold tracking-tight text-slate-900">
+              ProEDT 2027 - {est.name}{' '}
+              <span className="font-semibold text-slate-600">· {est.academicYear}</span>
+            </div>
+            <h2 className="text-xs font-semibold text-slate-700 mt-0.5">{renderTitle()}</h2>
           </div>
-          <div className="text-[9.5px] text-slate-500">
-            Imprimé le {new Date().toLocaleDateString('fr-FR')}
-          </div>
+          {activeWeekFilter !== 'AB' && (
+            <div className="text-right text-[10px] font-semibold text-slate-800 shrink-0">
+              Semaine{' '}
+              {(() => {
+                const d = new Date(`${refDateIso}T12:00:00`);
+                const dayNum = d.getDay() || 7;
+                d.setDate(d.getDate() + 4 - dayNum);
+                const yearStart = new Date(d.getFullYear(), 0, 1);
+                return Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+              })()}
+            </div>
+          )}
         </div>
 
         <table className="edt-print-table w-full min-w-[780px] table-fixed border-collapse text-xs">
@@ -898,23 +1016,33 @@ export function TimetableSection({
                         </div>
                       ) : abSplit ? (
                         <div className="grid grid-cols-2 gap-1 h-full min-h-[62px]">
-                          <div className="h-full">
+                          <div className="flex flex-col gap-1 h-full min-w-0">
                             {slots
                               .filter((s) => !s.weekType || s.weekType === 'AB' || s.weekType === 'A')
-                              .map((s) => renderSlotCard(s, true))}
+                              .map((s) => renderSlotCard(s, true, 'A'))}
                             {slots.filter((s) => s.weekType === 'A' || s.weekType === 'AB' || !s.weekType).length === 0 && (
-                              <div className="h-full rounded border border-dashed border-slate-200 dark:border-slate-700 flex items-center justify-center text-[9px] text-slate-400">
-                                Sem. A
+                              <div className="relative h-full rounded border border-dashed border-slate-200 dark:border-slate-700">
+                                <span
+                                  translate="no"
+                                  className="notranslate absolute bottom-0.5 right-1 font-mono text-[9px] font-bold text-slate-400"
+                                >
+                                  A
+                                </span>
                               </div>
                             )}
                           </div>
-                          <div className="h-full">
+                          <div className="flex flex-col gap-1 h-full min-w-0">
                             {slots
                               .filter((s) => !s.weekType || s.weekType === 'AB' || s.weekType === 'B')
-                              .map((s) => renderSlotCard(s, true))}
+                              .map((s) => renderSlotCard(s, true, 'B'))}
                             {slots.filter((s) => s.weekType === 'B' || s.weekType === 'AB' || !s.weekType).length === 0 && (
-                              <div className="h-full rounded border border-dashed border-slate-200 dark:border-slate-700 flex items-center justify-center text-[9px] text-slate-400">
-                                Sem. B
+                              <div className="relative h-full rounded border border-dashed border-slate-200 dark:border-slate-700">
+                                <span
+                                  translate="no"
+                                  className="notranslate absolute bottom-0.5 right-1 font-mono text-[9px] font-bold text-slate-400"
+                                >
+                                  B
+                                </span>
                               </div>
                             )}
                           </div>
@@ -932,8 +1060,8 @@ export function TimetableSection({
           </tbody>
         </table>
 
-        {/* Legend (visible on screen & optional on print) */}
-        {(!printActive || printOpts.showLegend) && (
+        {/* Legend (print opt-in only) */}
+        {printActive && printOpts.showLegend && (
           <div className="mt-2.5 flex flex-wrap items-center gap-4 text-[10.5px] text-slate-500 dark:text-slate-400">
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-3 rounded bg-slate-100 border-l-4 border-[var(--accent)]" />
@@ -952,13 +1080,35 @@ export function TimetableSection({
               Mercredi après-midi libre
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="font-mono text-[9.5px] font-bold px-1 rounded bg-slate-200 text-slate-700">
+              <span
+                translate="no"
+                className="notranslate font-mono text-[9.5px] font-bold px-1 rounded bg-slate-200 text-slate-700"
+              >
                 A / B
               </span>
               Demi-case semaine A / B en mode annuel
             </span>
           </div>
         )}
+
+        {/* Print Footer */}
+        <div className="print-only-flex mt-3 pt-1.5 border-t border-slate-400 items-center justify-between gap-4 text-[9px] text-slate-600">
+          <div className="font-semibold text-slate-800 shrink-0">© ProEDT 2027</div>
+          <div className="flex items-center gap-3 text-right truncate">
+            <span className="font-mono truncate">
+              {settings.branding.websiteUrl?.trim() ||
+                `${typeof window !== 'undefined' ? window.location.origin : ''}/${est.slug}`}
+            </span>
+            <span className="text-slate-400">·</span>
+            <span className="shrink-0">
+              Imprimé le{' '}
+              {new Date().toLocaleDateString('fr-FR')} à{' '}
+              {new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+            </span>
+            <span className="text-slate-400">·</span>
+            <span className="font-semibold shrink-0">Page 1 / 1</span>
+          </div>
+        </div>
       </div>
 
       {/* Right-Click Context Menu */}
@@ -1101,7 +1251,7 @@ export function TimetableSection({
           >
             <div className="flex items-start justify-between gap-2">
               <div>
-                <div className="text-xs font-mono text-slate-500">
+                <div translate="no" className="notranslate text-xs font-mono text-slate-500">
                   {infoSlot.day} · {infoSlot.startTime}–{infoSlot.endTime} · Semaine{' '}
                   {infoSlot.weekType || 'AB'}
                 </div>
@@ -1247,12 +1397,77 @@ export function TimetableSection({
               </button>
             </div>
 
+            {/* Type: Hebdomadaire (répétition) vs Exceptionnel */}
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 overflow-hidden text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setSlotModal({ ...slotModal, isExceptional: false })}
+                    className={`px-3 py-1.5 font-medium cursor-pointer ${
+                      !slotModal.isExceptional
+                        ? 'bg-[var(--accent)] text-white font-semibold'
+                        : 'bg-white dark:bg-[#0F161E] text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Hebdomadaire (répétition)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSlotModal({
+                        ...slotModal,
+                        isExceptional: true,
+                        exceptionDate: slotModal.exceptionDate || refDateIso,
+                      })
+                    }
+                    className={`px-3 py-1.5 font-medium cursor-pointer ${
+                      slotModal.isExceptional
+                        ? 'bg-[var(--accent)] text-white font-semibold'
+                        : 'bg-white dark:bg-[#0F161E] text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Exceptionnel (date unique)
+                  </button>
+                </div>
+
+                {slotModal.isExceptional && (
+                  <input
+                    type="date"
+                    required
+                    value={slotModal.exceptionDate || refDateIso}
+                    onChange={(e) => {
+                      const dIso = e.target.value;
+                      const dName = getSchoolDayFromIsoDate(dIso);
+                      const next = {
+                        ...slotModal,
+                        exceptionDate: dIso,
+                        ...(dName ? { day: dName } : {}),
+                      };
+                      const picked = applySmartRoom(next);
+                      setSlotModal({ ...next, roomName: picked });
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
+                  />
+                )}
+              </div>
+              <p className="text-[11px] text-slate-500">
+                {slotModal.isExceptional
+                  ? 'Affiché uniquement dans la vue Semaine (jamais sur l’emploi du temps annuel).'
+                  : 'Répété automatiquement sur l’année selon la fréquence choisie (A, B ou AB).'}
+              </p>
+            </div>
+
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
                 <label className="block text-[11px] font-medium mb-1">Jour</label>
                 <select
                   value={slotModal.day || 'Lundi'}
-                  onChange={(e) => setSlotModal({ ...slotModal, day: e.target.value as SchoolDay })}
+                  onChange={(e) => {
+                    const next = { ...slotModal, day: e.target.value as SchoolDay };
+                    const picked = applySmartRoom(next);
+                    setSlotModal({ ...next, roomName: picked });
+                  }}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
                 >
                   {SCHOOL_DAYS.map((d) => (
@@ -1266,7 +1481,22 @@ export function TimetableSection({
                 <label className="block text-[11px] font-medium mb-1">Début</label>
                 <input
                   value={slotModal.startTime || ''}
-                  onChange={(e) => setSlotModal({ ...slotModal, startTime: e.target.value })}
+                  onChange={(e) => {
+                    const start = e.target.value;
+                    const dur = computeDurationMinutes(
+                      slotModal.startTime || '08:00',
+                      slotModal.endTime || '08:55'
+                    );
+                    const next = {
+                      ...slotModal,
+                      startTime: start,
+                      endTime: /^\d{2}:\d{2}$/.test(start)
+                        ? minutesToTime(timeToMinutes(start) + dur)
+                        : slotModal.endTime,
+                    };
+                    const picked = applySmartRoom(next);
+                    setSlotModal({ ...next, roomName: picked });
+                  }}
                   list="proedt-starts"
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
                 />
@@ -1280,7 +1510,11 @@ export function TimetableSection({
                 <label className="block text-[11px] font-medium mb-1">Fin</label>
                 <input
                   value={slotModal.endTime || ''}
-                  onChange={(e) => setSlotModal({ ...slotModal, endTime: e.target.value })}
+                  onChange={(e) => {
+                    const next = { ...slotModal, endTime: e.target.value };
+                    const picked = applySmartRoom(next);
+                    setSlotModal({ ...next, roomName: picked });
+                  }}
                   list="proedt-ends"
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
                 />
@@ -1291,24 +1525,62 @@ export function TimetableSection({
                 </datalist>
               </div>
               <div>
-                <label className="block text-[11px] font-medium mb-1">Semaine</label>
+                <label className="block text-[11px] font-medium mb-1">Fréquence</label>
                 <select
                   value={slotModal.weekType || 'AB'}
-                  onChange={(e) =>
-                    setSlotModal({ ...slotModal, weekType: e.target.value as WeekType })
-                  }
-                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                  onChange={(e) => {
+                    const next = { ...slotModal, weekType: e.target.value as WeekType };
+                    const picked = applySmartRoom(next);
+                    setSlotModal({ ...next, roomName: picked });
+                  }}
+                  className="notranslate w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                  translate="no"
                 >
-                  <option value="AB">Toutes (A+B)</option>
+                  <option value="AB">AB (Toutes)</option>
                   <option value="A">Semaine A</option>
                   <option value="B">Semaine B</option>
                 </select>
               </div>
             </div>
 
+            {/* Custom Duration Presets */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-slate-500 mr-1">Durée :</span>
+              {DURATION_PRESETS.map((p) => {
+                const currentDur = computeDurationMinutes(
+                  slotModal.startTime || '08:00',
+                  slotModal.endTime || '08:55'
+                );
+                const active = currentDur === p.minutes;
+                return (
+                  <button
+                    key={p.minutes}
+                    type="button"
+                    onClick={() => {
+                      const nextEnd = minutesToTime(
+                        timeToMinutes(slotModal.startTime || '08:00') + p.minutes
+                      );
+                      const next = { ...slotModal, endTime: nextEnd };
+                      const picked = applySmartRoom(next);
+                      setSlotModal({ ...next, roomName: picked });
+                    }}
+                    className={`px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${
+                      active
+                        ? 'bg-[var(--accent)] text-white border-[var(--accent)] font-semibold'
+                        : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-medium mb-1">Matière *</label>
+                <label className="block text-[11px] font-medium mb-1">
+                  Matière * (attribue la salle associée)
+                </label>
                 <input
                   required
                   list="proedt-subjects"
@@ -1316,11 +1588,13 @@ export function TimetableSection({
                   onChange={(e) => {
                     const subj = e.target.value;
                     const c = subjectColorMap.get(subj.toLowerCase());
-                    setSlotModal({
+                    const next = {
                       ...slotModal,
                       subject: subj,
                       color: c || slotModal.color || '',
-                    });
+                    };
+                    const picked = applySmartRoom(next);
+                    setSlotModal({ ...next, roomName: picked });
                   }}
                   placeholder="Mathématiques"
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
@@ -1351,22 +1625,15 @@ export function TimetableSection({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-medium mb-1">
-                  Professeur (attribue sa salle auto.)
-                </label>
+                <label className="block text-[11px] font-medium mb-1">Professeur</label>
                 <input
                   list="proedt-teachers"
                   value={slotModal.teacherName || ''}
                   onChange={(e) => {
                     const tName = e.target.value;
-                    const autoRoom = autoPickRoomForTeacher(
-                      tName,
-                      (slotModal.day as SchoolDay) || 'Lundi',
-                      slotModal.startTime || '08:00',
-                      roster,
-                      schedule
-                    );
-                    setSlotModal({ ...slotModal, teacherName: tName, roomName: autoRoom });
+                    const next = { ...slotModal, teacherName: tName };
+                    const picked = applySmartRoom(next);
+                    setSlotModal({ ...next, roomName: picked });
                   }}
                   placeholder="Jean-Luc Martin"
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
@@ -1378,13 +1645,26 @@ export function TimetableSection({
                 </datalist>
               </div>
               <div>
-                <label className="block text-[11px] font-medium mb-1">
-                  Salle (modifiable manuellement)
+                <label className="flex items-center justify-between text-[11px] font-medium mb-1">
+                  <span>Salle (modifiable manuellement)</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const picked = applySmartRoom(slotModal);
+                      setSlotModal({ ...slotModal, roomName: picked });
+                    }}
+                    className="text-[var(--accent-text)] hover:underline cursor-pointer"
+                  >
+                    Auto
+                  </button>
                 </label>
                 <input
                   list="proedt-rooms"
                   value={slotModal.roomName || ''}
-                  onChange={(e) => setSlotModal({ ...slotModal, roomName: e.target.value })}
+                  onChange={(e) => {
+                    setAutoRoomHint(null);
+                    setSlotModal({ ...slotModal, roomName: e.target.value });
+                  }}
                   placeholder="Salle 101"
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
                 />
@@ -1393,6 +1673,17 @@ export function TimetableSection({
                     <option key={r.id} value={r.name} />
                   ))}
                 </datalist>
+                {autoRoomHint && (
+                  <p
+                    className={`mt-1 text-[10.5px] leading-snug ${
+                      autoRoomHint.isFallback
+                        ? 'text-amber-700 dark:text-amber-300 font-medium'
+                        : 'text-emerald-700 dark:text-emerald-400'
+                    }`}
+                  >
+                    {autoRoomHint.text}
+                  </p>
+                )}
               </div>
             </div>
 

@@ -186,7 +186,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'estId', 'day', 'startTime', 'endTime', 'subject',
           'className', 'teacherName', 'roomName', 'status',
-          'weekType', 'cancelledDates', 'color',
+          'weekType', 'isExceptional', 'exceptionDate', 'cancelledDates', 'color',
           'note', 'replacementTeacher', 'replacementRoom',
           'ownerId', 'createdAt', 'updatedAt'
         ])
@@ -200,6 +200,8 @@ service cloud.firestore {
         && data.roomName is string && data.roomName.size() <= 60
         && data.status in ['normal', 'cancelled', 'replaced', 'room_changed']
         && (!( 'weekType' in data ) || data.weekType in ['AB', 'A', 'B'])
+        && isValidOptionalBool(data, 'isExceptional')
+        && isValidOptionalString(data, 'exceptionDate', 20)
         && isValidOptionalStringList(data, 'cancelledDates', 80)
         && isValidOptionalString(data, 'color', 20)
         && isValidOptionalString(data, 'note', 300)
@@ -565,7 +567,8 @@ service cloud.firestore {
               canManageEst(estId)
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'day', 'startTime', 'endTime', 'subject', 'className',
-                'teacherName', 'roomName', 'status', 'weekType', 'cancelledDates',
+                'teacherName', 'roomName', 'status', 'weekType',
+                'isExceptional', 'exceptionDate', 'cancelledDates',
                 'color', 'note', 'replacementTeacher', 'replacementRoom', 'updatedAt'
               ])
             )

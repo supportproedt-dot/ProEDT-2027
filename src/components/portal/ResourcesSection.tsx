@@ -691,7 +691,7 @@ export function ResourcesSection({
             renderTable(
               roster.filter((r) => r.kind === 'subject' || r.kind === 'material'),
               'Aucune matière ou matériel.',
-              { showColor: true }
+              { showColor: true, showTeacherRoom: true }
             )}
         </div>
       )}
@@ -816,17 +816,36 @@ export function ResourcesSection({
             )}
 
             {editItem.kind === 'subject' && (
-              <div className="flex items-center gap-3">
-                <label className="text-[11px] font-medium">Couleur sur l’EDT</label>
-                <input
-                  type="color"
-                  value={editItem.subjectColor || '#152858'}
-                  onChange={(e) => setEditItem({ ...editItem, subjectColor: e.target.value })}
-                  className="h-9 w-12 rounded border border-slate-300 dark:border-slate-700 cursor-pointer"
-                />
-                <span className="font-mono text-xs text-slate-500">
-                  {editItem.subjectColor || '#152858'}
-                </span>
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-[11px] font-medium mb-1">
+                    Salle associée (attribuée automatiquement sur l’EDT)
+                  </label>
+                  <input
+                    list="proedt-subject-rooms"
+                    value={editItem.defaultRoom || ''}
+                    onChange={(e) => setEditItem({ ...editItem, defaultRoom: e.target.value })}
+                    placeholder="Ex. Labo SVT, Salle 102…"
+                    className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
+                  />
+                  <datalist id="proedt-subject-rooms">
+                    {rooms.map((r) => (
+                      <option key={r.id} value={r.name} />
+                    ))}
+                  </datalist>
+                </div>
+                <div className="flex items-center gap-3">
+                  <label className="text-[11px] font-medium">Couleur sur l’EDT</label>
+                  <input
+                    type="color"
+                    value={editItem.subjectColor || '#152858'}
+                    onChange={(e) => setEditItem({ ...editItem, subjectColor: e.target.value })}
+                    className="h-9 w-12 rounded border border-slate-300 dark:border-slate-700 cursor-pointer"
+                  />
+                  <span className="font-mono text-xs text-slate-500">
+                    {editItem.subjectColor || '#152858'}
+                  </span>
+                </div>
               </div>
             )}
 

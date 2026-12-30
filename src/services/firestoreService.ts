@@ -349,6 +349,8 @@ export async function saveScheduleSlot(
       roomName: slot.roomName.slice(0, 60),
       status: slot.status,
       weekType: slot.weekType || 'AB',
+      isExceptional: Boolean(slot.isExceptional),
+      exceptionDate: (slot.exceptionDate || '').slice(0, 20),
       cancelledDates,
       color: (slot.color || '').slice(0, 20),
       note: (slot.note || '').slice(0, 300),
@@ -366,7 +368,15 @@ export async function saveScheduleSlot(
         createdAt: serverTimestamp(),
       });
     }
-    return { ...slot, id, estId, weekType: slot.weekType || 'AB', cancelledDates };
+    return {
+      ...slot,
+      id,
+      estId,
+      weekType: slot.weekType || 'AB',
+      isExceptional: Boolean(slot.isExceptional),
+      exceptionDate: slot.exceptionDate || '',
+      cancelledDates,
+    };
   } catch (error) {
     handleFirestoreError(error, isUpdate ? OperationType.UPDATE : OperationType.CREATE, path);
   }

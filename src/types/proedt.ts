@@ -139,6 +139,8 @@ export interface ScheduleSlot {
   roomName: string;
   status: SlotStatus;
   weekType?: WeekType; // 'AB' (every week), 'A' only, or 'B' only
+  isExceptional?: boolean; // true = one-off exceptional course (shown only in week view, never annual)
+  exceptionDate?: string; // YYYY-MM-DD when isExceptional is true
   cancelledDates?: string[]; // Exceptional cancellation dates (YYYY-MM-DD)
   color?: string;
   note?: string;

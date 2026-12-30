@@ -88,6 +88,8 @@
         "roomName": { "type": "string", "maxLength": 60 },
         "status": { "type": "string", "enum": ["normal", "cancelled", "replaced", "room_changed"] },
         "weekType": { "type": "string", "enum": ["AB", "A", "B"] },
+        "isExceptional": { "type": "boolean" },
+        "exceptionDate": { "type": "string", "maxLength": 20 },
         "cancelledDates": { "type": "array", "maxItems": 80 },
         "color": { "type": "string", "maxLength": 20 },
         "note": { "type": "string", "maxLength": 300 },
