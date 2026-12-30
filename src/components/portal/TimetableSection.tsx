@@ -714,7 +714,7 @@ export function TimetableSection({
   const refDay = getSchoolDayFromIsoDate(refDateIso);
 
   return (
-    <div translate="no" className="notranslate space-y-4">
+    <div translate="no" className="notranslate space-y-4 print:space-y-0">
       {/* Toolbar */}
       <div className="bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3 no-print">
         <div className="flex flex-wrap items-center justify-between gap-3">

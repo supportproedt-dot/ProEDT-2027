@@ -341,8 +341,8 @@ export function ResourcesSection({
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-5 print:space-y-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 no-print">
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
             Ressources &amp; Emploi du temps
