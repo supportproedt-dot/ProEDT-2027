@@ -253,6 +253,86 @@ export function getIsoWeekRange(isoDate: string): { startIso: string; endIso: st
   return { startIso: fmt(mon), endIso: fmt(fri) };
 }
 
+function formatLocalIso(dt: Date): string {
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+export function getIsoWeekNumber(isoDate: string): number {
+  const d = new Date(`${isoDate}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return 1;
+  const dayNum = d.getDay() || 7;
+  d.setDate(d.getDate() + 4 - dayNum);
+  const yearStart = new Date(d.getFullYear(), 0, 1);
+  return Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+}
+
+export function shiftIsoDate(isoDate: string, days: number): string {
+  const d = new Date(`${isoDate}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return isoDate;
+  d.setDate(d.getDate() + days);
+  return formatLocalIso(d);
+}
+
+export function getWeekParityForDate(
+  targetIso: string,
+  currentIso: string,
+  currentParity: 'A' | 'B'
+): 'A' | 'B' {
+  const targetRange = getIsoWeekRange(targetIso);
+  const currentRange = getIsoWeekRange(currentIso);
+  if (!targetRange || !currentRange) return currentParity;
+  const tMon = new Date(`${targetRange.startIso}T12:00:00`).getTime();
+  const cMon = new Date(`${currentRange.startIso}T12:00:00`).getTime();
+  const diffWeeks = Math.round((tMon - cMon) / (7 * 86400000));
+  if (Math.abs(diffWeeks) % 2 === 0) return currentParity;
+  return currentParity === 'A' ? 'B' : 'A';
+}
+
+export interface SelectableWeek {
+  mondayIso: string;
+  fridayIso: string;
+  weekNumber: number;
+  parity: 'A' | 'B';
+  label: string;
+  isCurrent: boolean;
+}
+
+export function buildSelectableWeeks(
+  todayIso: string,
+  currentParity: 'A' | 'B',
+  weeksBefore = 30,
+  weeksAfter = 35
+): SelectableWeek[] {
+  const curRange = getIsoWeekRange(todayIso);
+  if (!curRange) return [];
+  const fmtShort = (dt: Date) =>
+    dt.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
+  const list: SelectableWeek[] = [];
+  for (let offset = -weeksBefore; offset <= weeksAfter; offset++) {
+    const monIso = shiftIsoDate(curRange.startIso, offset * 7);
+    const friIso = shiftIsoDate(monIso, 4);
+    const dMon = new Date(`${monIso}T12:00:00`);
+    const dFri = new Date(`${friIso}T12:00:00`);
+    const wn = getIsoWeekNumber(monIso);
+    const parity: 'A' | 'B' =
+      Math.abs(offset) % 2 === 0 ? currentParity : currentParity === 'A' ? 'B' : 'A';
+    const isCurrent = offset === 0;
+    const yearSuffix =
+      dMon.getFullYear() !== new Date(`${curRange.startIso}T12:00:00`).getFullYear()
+        ? ` ${dMon.getFullYear()}`
+        : '';
+    list.push({
+      mondayIso: monIso,
+      fridayIso: friIso,
+      weekNumber: wn,
+      parity,
+      label: `S${wn} · ${fmtShort(dMon)} – ${fmtShort(dFri)}${yearSuffix} (${parity})${isCurrent ? ' — En cours' : ''}`,
+      isCurrent,
+    });
+  }
+  return list;
+}
+
 export function timesOverlap(
   startA: string,
   endA: string,

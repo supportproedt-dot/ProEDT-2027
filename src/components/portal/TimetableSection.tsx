@@ -3,6 +3,8 @@ import {
   Ban,
   CalendarDays,
   Check,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCopy,
   ClipboardPaste,
   Copy,
@@ -28,14 +30,18 @@ import {
   DURATION_PRESETS,
   SCHOOL_DAYS,
   autoPickRoomSmart,
+  buildSelectableWeeks,
   computeDurationMinutes,
   formatTeacherInitials,
+  getIsoWeekNumber,
   getIsoWeekRange,
   getSchoolDayFromIsoDate,
   getTodayIso,
+  getWeekParityForDate,
   isSlotCancelledOnDate,
   isWednesdayAfternoon,
   minutesToTime,
+  shiftIsoDate,
   timeToMinutes,
 } from '../../lib/portalUtils';
 
@@ -114,10 +120,12 @@ export function TimetableSection({
     return map;
   }, [subjects]);
 
+  const todayIso = useMemo(() => getTodayIso(), []);
+  const userPickedModeRef = useRef(false);
   const [filterMode, setFilterMode] = useState<FilterMode>(classes.length > 0 ? 'class' : 'all');
   const [filterValue, setFilterValue] = useState<string>(classes[0]?.name || '');
-  const [weekMode, setWeekMode] = useState<'AB' | 'A' | 'B'>('AB');
-  const [refDateIso, setRefDateIso] = useState<string>(getTodayIso());
+  const [weekMode, setWeekMode] = useState<'AB' | 'A' | 'B'>(settings.currentWeek || 'A');
+  const [refDateIso, setRefDateIso] = useState<string>(() => getTodayIso());
   const [showInitials, setShowInitials] = useState<boolean>(settings.showTeacherInitials);
   const [showRooms, setShowRooms] = useState<boolean>(true);
 
@@ -161,6 +169,69 @@ export function TimetableSection({
   useEffect(() => {
     setShowInitials(settings.showTeacherInitials);
   }, [settings.showTeacherInitials]);
+
+  // Automatically stay on the current week's parity after page load/refresh
+  // until the user explicitly selects another week or annual mode.
+  useEffect(() => {
+    if (!userPickedModeRef.current && settings.currentWeek) {
+      setWeekMode(settings.currentWeek);
+    }
+  }, [settings.currentWeek]);
+
+  const currentWeekRange = useMemo(() => getIsoWeekRange(todayIso), [todayIso]);
+  const activeWeekRange = useMemo(() => getIsoWeekRange(refDateIso), [refDateIso]);
+  const isOnCurrentWeek = Boolean(
+    currentWeekRange && activeWeekRange && currentWeekRange.startIso === activeWeekRange.startIso
+  );
+
+  const selectableWeeks = useMemo(() => {
+    const base = buildSelectableWeeks(todayIso, settings.currentWeek || 'A', 30, 35);
+    if (activeWeekRange && !base.some((w) => w.mondayIso === activeWeekRange.startIso)) {
+      const wn = getIsoWeekNumber(activeWeekRange.startIso);
+      const parity = getWeekParityForDate(
+        activeWeekRange.startIso,
+        todayIso,
+        settings.currentWeek || 'A'
+      );
+      const dMon = new Date(`${activeWeekRange.startIso}T12:00:00`);
+      const dFri = new Date(`${activeWeekRange.endIso}T12:00:00`);
+      const fmtShort = (d: Date) =>
+        d.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
+      const custom = {
+        mondayIso: activeWeekRange.startIso,
+        fridayIso: activeWeekRange.endIso,
+        weekNumber: wn,
+        parity,
+        label: `S${wn} · ${fmtShort(dMon)} – ${fmtShort(dFri)} ${dMon.getFullYear()} (${parity})`,
+        isCurrent: false,
+      };
+      return [...base, custom].sort((a, b) => a.mondayIso.localeCompare(b.mondayIso));
+    }
+    return base;
+  }, [todayIso, settings.currentWeek, activeWeekRange]);
+
+  const goToWeek = (targetIso: string) => {
+    userPickedModeRef.current = true;
+    setRefDateIso(targetIso);
+    const parity = getWeekParityForDate(targetIso, todayIso, settings.currentWeek || 'A');
+    setWeekMode(parity);
+  };
+
+  const goToPreviousWeek = () => {
+    const base = activeWeekRange?.startIso || refDateIso;
+    goToWeek(shiftIsoDate(base, -7));
+  };
+
+  const goToNextWeek = () => {
+    const base = activeWeekRange?.startIso || refDateIso;
+    goToWeek(shiftIsoDate(base, 7));
+  };
+
+  const goToCurrentWeek = () => {
+    userPickedModeRef.current = true;
+    setRefDateIso(todayIso);
+    setWeekMode(settings.currentWeek || 'A');
+  };
 
   useEffect(() => {
     if (filterMode === 'class' && !filterValue && classes.length > 0) {
@@ -566,11 +637,24 @@ export function TimetableSection({
 
   const renderTitle = () => {
     if (printOpts.title.trim()) return printOpts.title.trim();
-    if (filterMode === 'class' && filterValue) return `Emploi du temps — Classe ${filterValue}`;
-    if (filterMode === 'teacher' && filterValue)
-      return `Emploi du temps — ${formatTeacherInitials(filterValue)}`;
-    if (filterMode === 'room' && filterValue) return `Emploi du temps — ${filterValue}`;
-    return `Emploi du temps — ${est.name}`;
+    if (filterMode === 'class' && filterValue) {
+      if (activeRole === 'eleve') return `Élève — Classe ${filterValue}`;
+      return `Classe — ${filterValue}`;
+    }
+    if (filterMode === 'teacher' && filterValue) {
+      const cat = activeRole === 'personnel' ? 'Personnel' : 'Professeur';
+      return `${cat} — ${filterValue}`;
+    }
+    if (filterMode === 'room' && filterValue) {
+      const cleanRoom = filterValue.replace(/^salle\s+/i, '').trim() || filterValue;
+      return `Salle — ${cleanRoom}`;
+    }
+    if (activeRole === 'personnel') return 'Personnel — Tous les cours';
+    if (activeRole === 'prof') return 'Professeur — Tous les cours';
+    if (activeRole === 'vs') return 'Vie scolaire — Tous les cours';
+    if (activeRole === 'eleve') return 'Élève — Tous les cours';
+    if (activeRole === 'parent') return 'Parent — Tous les cours';
+    return 'Vue générale — Tous les cours';
   };
 
   const renderSlotCard = (slot: ScheduleSlot, compact = false, badgeOverride?: 'A' | 'B') => {
@@ -777,7 +861,10 @@ export function TimetableSection({
                   key={m.id}
                   type="button"
                   translate="no"
-                  onClick={() => setWeekMode(m.id)}
+                  onClick={() => {
+                    userPickedModeRef.current = true;
+                    setWeekMode(m.id);
+                  }}
                   className={`notranslate px-2.5 py-1.5 font-medium cursor-pointer ${
                     weekMode === m.id
                       ? 'bg-[var(--accent)] text-white'
@@ -791,12 +878,69 @@ export function TimetableSection({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Full week navigation (previous / dropdown of all weeks / next / current week) */}
+            <div className="inline-flex items-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] overflow-hidden">
+              <button
+                type="button"
+                onClick={goToPreviousWeek}
+                title="Semaine précédente"
+                aria-label="Semaine précédente"
+                className="px-2 py-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer border-r border-slate-200 dark:border-slate-700"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <select
+                translate="no"
+                value={activeWeekRange?.startIso || ''}
+                onChange={(e) => goToWeek(e.target.value)}
+                aria-label="Sélectionner une semaine"
+                className="notranslate px-2 py-1.5 bg-transparent text-xs font-medium text-slate-800 dark:text-slate-200 focus:outline-none max-w-[230px] cursor-pointer"
+              >
+                {selectableWeeks.map((w) => (
+                  <option key={w.mondayIso} value={w.mondayIso}>
+                    {w.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={goToNextWeek}
+                title="Semaine suivante"
+                aria-label="Semaine suivante"
+                className="px-2 py-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer border-l border-slate-200 dark:border-slate-700"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={goToCurrentWeek}
+              title="Revenir à la semaine en cours"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                isOnCurrentWeek && weekMode === (settings.currentWeek || 'A')
+                  ? 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F161E] text-slate-400 dark:text-slate-500'
+                  : 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] hover:opacity-90'
+              }`}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Semaine en cours</span>
+            </button>
+
             <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
-              <span>Date réf.</span>
+              <span>Date</span>
               <input
                 type="date"
                 value={refDateIso}
-                onChange={(e) => setRefDateIso(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (!val) return;
+                  setRefDateIso(val);
+                  if (weekMode !== 'AB') {
+                    userPickedModeRef.current = true;
+                    setWeekMode(getWeekParityForDate(val, todayIso, settings.currentWeek || 'A'));
+                  }
+                }}
                 className="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
               />
             </label>
@@ -893,14 +1037,7 @@ export function TimetableSection({
           </div>
           {activeWeekFilter !== 'AB' && (
             <div className="text-right text-[10px] font-semibold text-slate-800 shrink-0">
-              Semaine{' '}
-              {(() => {
-                const d = new Date(`${refDateIso}T12:00:00`);
-                const dayNum = d.getDay() || 7;
-                d.setDate(d.getDate() + 4 - dayNum);
-                const yearStart = new Date(d.getFullYear(), 0, 1);
-                return Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
-              })()}
+              Semaine {getIsoWeekNumber(refDateIso)}
             </div>
           )}
         </div>
