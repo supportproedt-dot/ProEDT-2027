@@ -120,6 +120,7 @@ function getNotesStorageKey(slug: string): string {
 export function EstablishmentPortalPage({ slug }: { slug: string }) {
   const {
     user,
+    authReady,
     isSuperAdmin,
     darkMode,
     toggleDarkMode,
@@ -208,6 +209,10 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
 
   // Load establishment + bundle
   useEffect(() => {
+    if (!authReady) {
+      setLoading(true);
+      return;
+    }
     let active = true;
     const load = async () => {
       setLoading(true);
@@ -326,7 +331,7 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
     return () => {
       active = false;
     };
-  }, [slug, user, isSuperAdmin, setAccentColor]);
+  }, [slug, user, authReady, isSuperAdmin, setAccentColor]);
 
   // Keyboard shortcuts: Ctrl+K search, Ctrl+S save toast
   const handleManualSave = useCallback(async () => {
@@ -887,9 +892,18 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
             Établissement introuvable
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            La base <span className="font-mono">/{slug}</span> n’existe pas ou a été supprimée.
+            La base <span className="font-mono">/{slug}</span> n’existe pas, est privée ou a été supprimée.
           </p>
           <div className="flex flex-wrap justify-center gap-2 pt-2">
+            {!user && (
+              <button
+                type="button"
+                onClick={() => openAuthModal('scolaire')}
+                className="px-4 py-2 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+              >
+                Se connecter
+              </button>
+            )}
             <button
               type="button"
               onClick={() => navigate('/annuaire')}
@@ -900,7 +914,7 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
             <button
               type="button"
               onClick={() => navigate('/console')}
-              className="px-4 py-2 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
             >
               Console Super Admin
             </button>

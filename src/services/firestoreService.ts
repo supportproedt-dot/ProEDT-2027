@@ -135,13 +135,28 @@ export async function fetchEstablishmentById(estId: string): Promise<Establishme
   const path = `establishments/${safeId}`;
   try {
     const snap = await getDoc(doc(db, 'establishments', safeId));
-    if (!snap.exists()) return null;
-    return { id: snap.id, ...(snap.data() as Omit<Establishment, 'id'>) };
+    if (snap.exists()) {
+      return { id: snap.id, ...(snap.data() as Omit<Establishment, 'id'>) };
+    }
   } catch (error) {
-    // Return null if permission denied or not found on public slug lookup
-    console.warn('fetchEstablishmentById fallback:', path, error);
-    return null;
+    console.warn('fetchEstablishmentById direct lookup fallback:', path, error);
   }
+  try {
+    const q = query(
+      collection(db, 'establishments'),
+      where('isPublic', '==', true),
+      where('slug', '==', safeId),
+      limit(1)
+    );
+    const listSnap = await getDocs(q);
+    if (!listSnap.empty) {
+      const d = listSnap.docs[0];
+      return { id: d.id, ...(d.data() as Omit<Establishment, 'id'>) };
+    }
+  } catch (error) {
+    console.warn('fetchEstablishmentById slug query fallback:', path, error);
+  }
+  return null;
 }
 
 export async function createEstablishment(

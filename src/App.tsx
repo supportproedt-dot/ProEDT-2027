@@ -26,7 +26,7 @@ function AppRouter() {
 
   // Single-segment slug -> Establishment portal (e.g. /college-jean-moulin)
   const slug = route.replace(/^\/+/, '').split('/')[0];
-  if (slug && /^[a-z0-9-]+$/i.test(slug)) {
+  if (slug && /^[a-z0-9_-]+$/i.test(slug)) {
     return <EstablishmentPortalPage slug={slug.toLowerCase()} />;
   }
 
