@@ -1,0 +1,701 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Clock,
+  Download,
+  Palette,
+  Plus,
+  Save,
+  Shield,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-react';
+import type {
+  Establishment,
+  EstablishmentSettings,
+  RosterItem,
+  TimeSlotDef,
+  UserSpaceRole,
+} from '../../types/proedt';
+import { USER_ROLE_LABELS } from '../../types/proedt';
+
+const ACCENT_PRESETS = ['#152858', '#0F4C5C', '#1D4E3E', '#5B2A4A', '#334155'];
+
+export function SettingsSection({
+  est,
+  settings,
+  rooms,
+  activeRole,
+  canEditAdmin,
+  darkMode,
+  onToggleDarkMode,
+  onSaveEstablishmentPatch,
+  onSaveSettings,
+  onExportJson,
+}: {
+  est: Establishment;
+  settings: EstablishmentSettings;
+  rooms: RosterItem[];
+  activeRole: UserSpaceRole;
+  canEditAdmin: boolean;
+  darkMode: boolean;
+  onToggleDarkMode: () => void;
+  onSaveEstablishmentPatch: (
+    patch: Partial<
+      Pick<Establishment, 'name' | 'city' | 'postalCode' | 'academicYear' | 'accentColor' | 'isPublic'>
+    >
+  ) => Promise<void>;
+  onSaveSettings: (next: EstablishmentSettings) => Promise<void>;
+  onExportJson: () => void;
+}) {
+  const isAdmin = canEditAdmin && activeRole === 'admin';
+  const [section, setSection] = useState<'identite' | 'horaires' | 'droits' | 'modules'>('identite');
+
+  // Admin: Establishment meta
+  const [name, setName] = useState(est.name);
+  const [city, setCity] = useState(est.city);
+  const [postalCode, setPostalCode] = useState(est.postalCode || '');
+  const [academicYear, setAcademicYear] = useState(est.academicYear);
+  const [accentColor, setAccentColor] = useState(est.accentColor || '#152858');
+  const [isPublic, setIsPublic] = useState(est.isPublic);
+
+  // Admin: Isolated per-establishment settings draft
+  const [draft, setDraft] = useState<EstablishmentSettings>(settings);
+
+  // Non-admin basic user preferences (localStorage)
+  const prefsKey = `proedt_prefs_${est.slug}_${activeRole}`;
+  const [largeText, setLargeText] = useState(false);
+  const [notifEnabled, setNotifEnabled] = useState(true);
+  const [showInitialsLocal, setShowInitialsLocal] = useState(settings.showTeacherInitials);
+
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
+
+  useEffect(() => {
+    setName(est.name);
+    setCity(est.city);
+    setPostalCode(est.postalCode || '');
+    setAcademicYear(est.academicYear);
+    setAccentColor(est.accentColor || '#152858');
+    setIsPublic(est.isPublic);
+  }, [est]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(prefsKey);
+      if (raw) {
+        const p = JSON.parse(raw) as {
+          largeText?: boolean;
+          notifEnabled?: boolean;
+          showInitials?: boolean;
+        };
+        if (typeof p.largeText === 'boolean') setLargeText(p.largeText);
+        if (typeof p.notifEnabled === 'boolean') setNotifEnabled(p.notifEnabled);
+        if (typeof p.showInitials === 'boolean') setShowInitialsLocal(p.showInitials);
+      }
+    } catch {
+      // ignore
+    }
+  }, [prefsKey]);
+
+  const saveLocalPrefs = (patch: Partial<{ largeText: boolean; notifEnabled: boolean; showInitials: boolean }>) => {
+    const next = {
+      largeText: patch.largeText ?? largeText,
+      notifEnabled: patch.notifEnabled ?? notifEnabled,
+      showInitials: patch.showInitials ?? showInitialsLocal,
+    };
+    setLargeText(next.largeText);
+    setNotifEnabled(next.notifEnabled);
+    setShowInitialsLocal(next.showInitials);
+    try {
+      localStorage.setItem(prefsKey, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSaveAllAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await onSaveEstablishmentPatch({
+      name,
+      city,
+      postalCode,
+      academicYear,
+      accentColor,
+      isPublic,
+    });
+    await onSaveSettings(draft);
+  };
+
+  const updateTimeSlot = (idx: number, patch: Partial<TimeSlotDef>) => {
+    setDraft((prev) => ({
+      ...prev,
+      timeSlots: prev.timeSlots.map((ts, i) => (i === idx ? { ...ts, ...patch } : ts)),
+    }));
+  };
+
+  const addTimeSlot = () => {
+    setDraft((prev) => ({
+      ...prev,
+      timeSlots: [
+        ...prev.timeSlots,
+        {
+          id: `ts-${Date.now()}`,
+          start: '17:40',
+          end: '18:35',
+          label: `S${prev.timeSlots.length + 1}`,
+        },
+      ],
+    }));
+  };
+
+  const toggleStudentRoom = (roomId: string) => {
+    setDraft((prev) => {
+      const exists = prev.studentBookableRoomIds.includes(roomId);
+      return {
+        ...prev,
+        studentBookableRoomIds: exists
+          ? prev.studentBookableRoomIds.filter((id) => id !== roomId)
+          : [...prev.studentBookableRoomIds, roomId],
+      };
+    });
+  };
+
+  // Non-admin view: strictly basic preferences authorized for this space
+  if (!isAdmin) {
+    return (
+      <div className="space-y-5 max-w-xl">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight">
+            Préférences — Espace {USER_ROLE_LABELS[activeRole]}
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Réglages de base autorisés pour votre espace (les réglages complets de l’établissement
+            sont réservés à l’administration).
+          </p>
+        </div>
+
+        <div className="bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4 text-xs">
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="font-semibold text-sm">Thème sombre</div>
+              <div className="text-slate-500">Adapte la luminosité de votre espace</div>
+            </div>
+            <button
+              type="button"
+              onClick={onToggleDarkMode}
+              className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 font-medium cursor-pointer"
+            >
+              {darkMode ? 'Activé' : 'Désactivé'}
+            </button>
+          </div>
+
+          <label className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800 cursor-pointer">
+            <div>
+              <div className="font-semibold text-sm">Initiales des professeurs sur l’EDT</div>
+              <div className="text-slate-500">Affichage compact (ex. J.-L. Martin)</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={showInitialsLocal}
+              onChange={(e) => saveLocalPrefs({ showInitials: e.target.checked })}
+            />
+          </label>
+
+          <label className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800 cursor-pointer">
+            <div>
+              <div className="font-semibold text-sm">Taille de texte agrandie</div>
+              <div className="text-slate-500">Améliore la lisibilité des tableaux</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={largeText}
+              onChange={(e) => saveLocalPrefs({ largeText: e.target.checked })}
+            />
+          </label>
+
+          <label className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800 cursor-pointer">
+            <div>
+              <div className="font-semibold text-sm">Notifications de cours &amp; messages</div>
+              <div className="text-slate-500">Signaler les annulations et nouvelles infos</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={notifEnabled}
+              onChange={(e) => saveLocalPrefs({ notifEnabled: e.target.checked })}
+            />
+          </label>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5 max-w-4xl">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight">
+            Paramètres de {est.name}
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Réglages propres à cet établissement uniquement (aucune modification collective sur les
+            autres bases)
+          </p>
+        </div>
+
+        <div className="inline-flex flex-wrap p-1 rounded-xl bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 gap-1 no-print">
+          {[
+            { id: 'identite', label: 'Identité & Site', icon: Palette },
+            { id: 'horaires', label: 'Horaires EDT & Appel', icon: Clock },
+            { id: 'droits', label: 'Droits & Salles élèves', icon: Shield },
+            { id: 'modules', label: 'Modules', icon: SlidersHorizontal },
+          ].map((t) => {
+            const Icon = t.icon;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSection(t.id as typeof section)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                  section === t.id
+                    ? 'bg-[var(--accent)] text-white font-semibold'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <form
+        onSubmit={handleSaveAllAdmin}
+        className="bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5"
+      >
+        {section === 'identite' && (
+          <div className="space-y-4">
+            <div>
+              <label className="block text-xs font-medium mb-1">Nom de l’établissement</label>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium mb-1">Ville</label>
+                <input
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Code postal</label>
+                <input
+                  value={postalCode}
+                  onChange={(e) => setPostalCode(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Année scolaire</label>
+                <input
+                  value={academicYear}
+                  onChange={(e) => setAcademicYear(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm font-mono"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium mb-2">
+                Couleur principale de l’établissement
+              </label>
+              <div className="flex flex-wrap items-center gap-2.5">
+                {ACCENT_PRESETS.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => setAccentColor(hex)}
+                    style={{ backgroundColor: hex }}
+                    className={`w-7 h-7 rounded-lg cursor-pointer ${
+                      accentColor === hex ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-white' : ''
+                    }`}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={accentColor}
+                  onChange={(e) => setAccentColor(e.target.value)}
+                  className="w-9 h-7 rounded border border-slate-300 cursor-pointer"
+                />
+                <span className="font-mono text-xs text-slate-500">{accentColor}</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div>
+                <label className="block text-xs font-medium mb-1">Sous-titre / slogan du site</label>
+                <input
+                  value={draft.branding.subtitle || ''}
+                  onChange={(e) =>
+                    setDraft({ ...draft, branding: { ...draft.branding, subtitle: e.target.value } })
+                  }
+                  placeholder="Ex. Collège public — Accueil & Vie scolaire"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Logo personnalisé (URL)</label>
+                <input
+                  value={draft.branding.logoUrl || ''}
+                  onChange={(e) =>
+                    setDraft({ ...draft, branding: { ...draft.branding, logoUrl: e.target.value } })
+                  }
+                  placeholder="https://..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">E-mail de contact</label>
+                <input
+                  value={draft.branding.contactEmail || ''}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      branding: { ...draft.branding, contactEmail: e.target.value },
+                    })
+                  }
+                  placeholder="ce.xxxxxx@ac-..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Site web officiel</label>
+                <input
+                  value={draft.branding.websiteUrl || ''}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      branding: { ...draft.branding, websiteUrl: e.target.value },
+                    })
+                  }
+                  placeholder="https://..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium mb-1">Message d’accueil du portail</label>
+                <textarea
+                  rows={2}
+                  value={draft.branding.welcomeMessage || ''}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      branding: { ...draft.branding, welcomeMessage: e.target.value },
+                    })
+                  }
+                  placeholder="Message affiché sur la page d’accueil de cet établissement…"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isPublic}
+                onChange={(e) => setIsPublic(e.target.checked)}
+              />
+              <span>Afficher cet établissement dans l’annuaire public ProEDT</span>
+            </label>
+          </div>
+        )}
+
+        {section === 'horaires' && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div>
+                <label className="block font-medium mb-1">Semaine active</label>
+                <select
+                  value={draft.currentWeek}
+                  onChange={(e) =>
+                    setDraft({ ...draft, currentWeek: e.target.value as 'A' | 'B' })
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E]"
+                >
+                  <option value="A">Semaine A</option>
+                  <option value="B">Semaine B</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Début mercredi libre</label>
+                <input
+                  type="time"
+                  value={draft.wednesdayCutoffTime}
+                  onChange={(e) => setDraft({ ...draft, wednesdayCutoffTime: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.wednesdayAfternoonFree}
+                  onChange={(e) =>
+                    setDraft({ ...draft, wednesdayAfternoonFree: e.target.checked })
+                  }
+                />
+                <span>Griser le mercredi après-midi comme « Libre » sur l’EDT</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.allowCallAfterOnly}
+                  onChange={(e) => setDraft({ ...draft, allowCallAfterOnly: e.target.checked })}
+                />
+                <span>
+                  Interdire l’appel avant le début du cours (et l’autoriser indéfiniment après)
+                </span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.showTeacherInitials}
+                  onChange={(e) => setDraft({ ...draft, showTeacherInitials: e.target.checked })}
+                />
+                <span>
+                  Afficher les initiales des prénoms des professeurs sur l’EDT (composés inclus)
+                </span>
+              </label>
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold">Grille des créneaux horaires</span>
+                <button
+                  type="button"
+                  onClick={addTimeSlot}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Ajouter un créneau
+                </button>
+              </div>
+              <div className="space-y-2">
+                {draft.timeSlots.map((ts, idx) => (
+                  <div key={ts.id} className="grid grid-cols-12 gap-2 items-center">
+                    <input
+                      value={ts.label || ''}
+                      onChange={(e) => updateTimeSlot(idx, { label: e.target.value })}
+                      placeholder="M1"
+                      className="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
+                    />
+                    <input
+                      type="time"
+                      value={ts.start}
+                      onChange={(e) => updateTimeSlot(idx, { start: e.target.value })}
+                      className="col-span-4 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
+                    />
+                    <input
+                      type="time"
+                      value={ts.end}
+                      onChange={(e) => updateTimeSlot(idx, { end: e.target.value })}
+                      className="col-span-4 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
+                    />
+                    <button
+                      type="button"
+                      disabled={draft.timeSlots.length <= 1}
+                      onClick={() =>
+                        setDraft((p) => ({
+                          ...p,
+                          timeSlots: p.timeSlots.filter((_, i) => i !== idx),
+                        }))
+                      }
+                      className="col-span-1 flex justify-center text-slate-400 hover:text-red-600 cursor-pointer disabled:opacity-30"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {section === 'droits' && (
+          <div className="space-y-5 text-xs">
+            <div className="space-y-2">
+              <div className="font-bold text-sm">Droits des personnels (hors admin)</div>
+              {(
+                [
+                  { k: 'editEdt', label: 'Modifier / ajouter des cours sur l’EDT' },
+                  { k: 'manageGrades', label: 'Saisir et modifier les notes' },
+                  { k: 'manageAttendance', label: 'Gérer l’appel, absences et retards' },
+                  { k: 'manageReservations', label: 'Réserver toutes les salles' },
+                  { k: 'publishComms', label: 'Publier des communications / cantine / sondages' },
+                  { k: 'manageRoster', label: 'Ajouter / modifier classes, élèves, salles' },
+                ] as const
+              ).map((item) => (
+                <label key={item.k} className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.staffPermissions[item.k]}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        staffPermissions: { ...draft.staffPermissions, [item.k]: e.target.checked },
+                      })
+                    }
+                  />
+                  <span>{item.label}</span>
+                </label>
+              ))}
+            </div>
+
+            <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="font-bold text-sm">Droits des professeurs (base Pronote)</div>
+              <p className="text-slate-500">
+                Les professeurs ont toujours accès à leurs évaluations/notes, à leur feuille
+                d’appel et au cahier de texte.
+              </p>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.profPermissions.editOwnEdt}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      profPermissions: { ...draft.profPermissions, editOwnEdt: e.target.checked },
+                    })
+                  }
+                />
+                <span>Autoriser la modification de leurs propres cours</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.profPermissions.manageReservations}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      profPermissions: {
+                        ...draft.profPermissions,
+                        manageReservations: e.target.checked,
+                      },
+                    })
+                  }
+                />
+                <span>Autoriser la réservation de toutes les salles</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.profPermissions.publishComms}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      profPermissions: {
+                        ...draft.profPermissions,
+                        publishComms: e.target.checked,
+                      },
+                    })
+                  }
+                />
+                <span>Autoriser la publication de messages et informations</span>
+              </label>
+            </div>
+
+            <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="font-bold text-sm">Salles réservables par les élèves</div>
+              {rooms.length === 0 ? (
+                <p className="text-slate-500">
+                  Aucune salle créée pour le moment (Ressources → Salles).
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {rooms.map((r) => {
+                    const checked =
+                      Boolean(r.studentBookable) || draft.studentBookableRoomIds.includes(r.id);
+                    return (
+                      <label
+                        key={r.id}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border cursor-pointer ${
+                          checked
+                            ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-700 font-semibold'
+                            : 'border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleStudentRoom(r.id)}
+                        />
+                        {r.name}
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {section === 'modules' && (
+          <div className="space-y-2.5 text-xs">
+            <div className="font-bold text-sm mb-2">Modules activés dans cet établissement</div>
+            {(
+              [
+                { k: 'notes', label: 'Notes, évaluations & bulletins' },
+                { k: 'vieScolaire', label: 'Vie scolaire & feuille d’appel' },
+                { k: 'cahierDeTexte', label: 'Cahier de texte & devoirs' },
+                { k: 'communication', label: 'Communication & messagerie' },
+                { k: 'cantine', label: 'Menu cantine hebdomadaire' },
+                { k: 'sondages', label: 'Sondages interactifs' },
+                { k: 'reservations', label: 'Réservation de salles' },
+              ] as const
+            ).map((m) => (
+              <label key={m.k} className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.modulesEnabled[m.k]}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      modulesEnabled: { ...draft.modulesEnabled, [m.k]: e.target.checked },
+                    })
+                  }
+                />
+                <span>{m.label}</span>
+              </label>
+            ))}
+          </div>
+        )}
+
+        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={onExportJson}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Exporter la base (JSON)
+          </button>
+          <button
+            type="submit"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" />
+            Enregistrer les paramètres
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

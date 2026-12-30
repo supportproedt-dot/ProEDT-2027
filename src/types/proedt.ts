@@ -44,6 +44,57 @@ export interface Establishment {
   updatedAt?: unknown;
 }
 
+export interface TimeSlotDef {
+  id: string;
+  start: string;
+  end: string;
+  label?: string;
+}
+
+export interface StaffPermissions {
+  editEdt: boolean;
+  manageGrades: boolean;
+  manageAttendance: boolean;
+  manageReservations: boolean;
+  publishComms: boolean;
+  manageRoster: boolean;
+}
+
+export interface ProfPermissions {
+  editOwnEdt: boolean;
+  manageReservations: boolean;
+  publishComms: boolean;
+}
+
+export interface EstablishmentSettings {
+  timeSlots: TimeSlotDef[];
+  wednesdayAfternoonFree: boolean;
+  wednesdayCutoffTime: string;
+  currentWeek: 'A' | 'B';
+  allowCallAfterOnly: boolean;
+  showTeacherInitials: boolean;
+  staffPermissions: StaffPermissions;
+  profPermissions: ProfPermissions;
+  studentBookableRoomIds: string[];
+  branding: {
+    subtitle?: string;
+    welcomeMessage?: string;
+    logoUrl?: string;
+    contactEmail?: string;
+    websiteUrl?: string;
+    address?: string;
+  };
+  modulesEnabled: {
+    notes: boolean;
+    vieScolaire: boolean;
+    cahierDeTexte: boolean;
+    communication: boolean;
+    cantine: boolean;
+    sondages: boolean;
+    reservations: boolean;
+  };
+}
+
 export type RosterKind =
   | 'class'
   | 'group'
@@ -65,11 +116,16 @@ export interface RosterItem {
   email?: string;
   capacity?: number;
   average?: number;
+  birthDate?: string; // ISO YYYY-MM-DD (used for birthday icon on roll call)
+  defaultRoom?: string; // Default room assigned automatically for teacher
+  studentBookable?: boolean; // Whether students may book this room
+  subjectColor?: string; // Hex color for subject on EDT
   ownerId: string;
 }
 
 export type SchoolDay = 'Lundi' | 'Mardi' | 'Mercredi' | 'Jeudi' | 'Vendredi';
 export type SlotStatus = 'normal' | 'cancelled' | 'replaced' | 'room_changed';
+export type WeekType = 'AB' | 'A' | 'B';
 
 export interface ScheduleSlot {
   id: string;
@@ -82,15 +138,22 @@ export interface ScheduleSlot {
   teacherName: string;
   roomName: string;
   status: SlotStatus;
+  weekType?: WeekType; // 'AB' (every week), 'A' only, or 'B' only
+  cancelledDates?: string[]; // Exceptional cancellation dates (YYYY-MM-DD)
+  color?: string;
   note?: string;
   replacementTeacher?: string;
   replacementRoom?: string;
   ownerId: string;
 }
 
+export type GradeStatus = 'note' | 'ABS' | 'DISP' | 'N.not' | 'N.rend' | 'EX';
+
 export interface ScoreEntry {
+  studentId?: string;
   studentName: string;
   score: number | null;
+  status?: GradeStatus;
   comment?: string;
 }
 
@@ -106,6 +169,8 @@ export interface Evaluation {
   date: string;
   coefficient: number;
   maxScore: number;
+  isOptional?: boolean; // Fac. (only counts if >= average)
+  comment?: string; // Global evaluation comment
   average?: number;
   gradesCount?: number;
   scores?: ScoreEntry[];
@@ -113,6 +178,7 @@ export interface Evaluation {
 }
 
 export type AttendanceType = 'absence' | 'retard' | 'incident';
+export type RollCallStatus = 'present' | 'absence' | 'retard' | 'retenue' | 'exclusion' | 'incident';
 
 export interface AttendanceRecord {
   id: string;
@@ -120,9 +186,16 @@ export interface AttendanceRecord {
   studentName: string;
   className: string;
   type: AttendanceType;
+  status?: RollCallStatus;
   date: string;
+  sessionDateIso?: string; // YYYY-MM-DD
   slot: string;
   reason?: string;
+  observation?: string;
+  minutesLate?: number;
+  flags?: string[]; // 'travail_non_fait' | 'oubli_materiel' | 'tenue' | 'comportement'
+  teacherName?: string;
+  subject?: string;
   justified: boolean;
   ownerId: string;
 }
@@ -142,6 +215,54 @@ export interface HomeworkEntry {
 
 export type CommKind = 'message' | 'news' | 'poll' | 'canteen' | 'activity' | 'reservation';
 
+export interface CommAttachment {
+  label: string;
+  url: string;
+}
+
+export interface CanteenDayMenu {
+  day: SchoolDay;
+  starter: string;
+  main: string;
+  side: string;
+  dairy: string;
+  dessert: string;
+  note?: string;
+}
+
+export interface WeeklyCanteenMenu {
+  weekLabel: string;
+  days: CanteenDayMenu[];
+}
+
+export interface PollOption {
+  id: string;
+  label: string;
+  votes: number;
+}
+
+export interface PollData {
+  question: string;
+  multiple: boolean;
+  closesAt?: string;
+  options: PollOption[];
+  votedBy?: string[];
+}
+
+export interface CommMeta {
+  publishTargets?: string[];
+  attachments?: CommAttachment[];
+  recipientGroups?: string[];
+  recipientNames?: string[];
+  menu?: WeeklyCanteenMenu;
+  poll?: PollData;
+  roomName?: string;
+  slotDate?: string;
+  slotTime?: string;
+  className?: string;
+  bookedByRole?: string;
+}
+
 export interface CommItem {
   id: string;
   estId: string;
@@ -151,6 +272,7 @@ export interface CommItem {
   authorName: string;
   target?: string;
   dateLabel?: string;
+  metaJson?: string;
   ownerId: string;
 }
 

@@ -1,124 +1,227 @@
-import React, { useState } from 'react';
-import { CalendarDays, Plus, Search, Trash2, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Cake,
+  CalendarClock,
+  CheckCircle2,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type {
   CommItem,
+  CommMeta,
+  Establishment,
+  EstablishmentSettings,
   RosterItem,
   RosterKind,
   ScheduleSlot,
-  SchoolDay,
-  SlotStatus,
+  UserSpaceRole,
 } from '../../types/proedt';
-
-const DAYS: SchoolDay[] = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi'];
-
-const STATUS_LABELS: Record<SlotStatus, string> = {
-  normal: 'Maintenu',
-  cancelled: 'Annulé',
-  replaced: 'Remplacé',
-  room_changed: 'Salle modifiée',
-};
+import {
+  getSchoolDayFromIsoDate,
+  getTodayIso,
+  parseCommMeta,
+} from '../../lib/portalUtils';
+import { TimetableSection } from './TimetableSection';
 
 export function ResourcesSection({
+  est,
   roster,
   schedule,
   reservations,
-  canEdit,
-  onAddRoster,
+  settings,
+  activeRole,
+  currentTeacherName,
+  canEditEdt,
+  canEditOwnEdtOnly,
+  canManageRoster,
+  canManageReservations,
+  onSaveRoster,
   onDeleteRoster,
   onSaveSlot,
   onDeleteSlot,
   onAddReservation,
+  onDeleteReservation,
 }: {
+  est: Establishment;
   roster: RosterItem[];
   schedule: ScheduleSlot[];
   reservations: CommItem[];
-  canEdit: boolean;
-  onAddRoster: (item: Omit<RosterItem, 'id' | 'estId' | 'ownerId'>) => Promise<void>;
+  settings: EstablishmentSettings;
+  activeRole: UserSpaceRole;
+  currentTeacherName: string;
+  canEditEdt: boolean;
+  canEditOwnEdtOnly: boolean;
+  canManageRoster: boolean;
+  canManageReservations: boolean;
+  onSaveRoster: (
+    item: Omit<RosterItem, 'id' | 'estId' | 'ownerId'> & { id?: string },
+    isUpdate: boolean
+  ) => Promise<void>;
   onDeleteRoster: (id: string) => Promise<void>;
-  onSaveSlot: (slot: Omit<ScheduleSlot, 'id' | 'estId' | 'ownerId'> & { id?: string }, isUpdate: boolean) => Promise<void>;
+  onSaveSlot: (
+    slot: Omit<ScheduleSlot, 'id' | 'estId' | 'ownerId'> & { id?: string },
+    isUpdate: boolean
+  ) => Promise<void>;
   onDeleteSlot: (id: string) => Promise<void>;
-  onAddReservation: (title: string, body: string, dateLabel: string) => Promise<void>;
+  onAddReservation: (
+    title: string,
+    body: string,
+    dateLabel: string,
+    meta: CommMeta
+  ) => Promise<void>;
+  onDeleteReservation: (id: string) => Promise<void>;
 }) {
   const [subTab, setSubTab] = useState<
-    'edt' | 'classes' | 'eleves' | 'equipes' | 'salles' | 'matieres'
+    'edt' | 'classes' | 'eleves' | 'equipes' | 'salles' | 'reservations' | 'matieres'
   >('edt');
-  const [filterClass, setFilterClass] = useState('Toutes');
   const [search, setSearch] = useState('');
 
-  // Slot modal
-  const [slotModal, setSlotModal] = useState<Partial<ScheduleSlot> | null>(null);
-  const [slotIsEdit, setSlotIsEdit] = useState(false);
+  // Roster create/edit modal
+  const [editItem, setEditItem] = useState<Partial<RosterItem> & { kind: RosterKind } | null>(null);
+  const [isEditingRoster, setIsEditingRoster] = useState(false);
 
-  // Roster modal
-  const [addKind, setAddKind] = useState<RosterKind | null>(null);
-  const [rName, setRName] = useState('');
-  const [rCode, setRCode] = useState('');
-  const [rClass, setRClass] = useState('6ème A');
-  const [rDetail, setRDetail] = useState('');
-  const [rCap, setRCap] = useState(25);
+  // Room reservation form
+  const rooms = useMemo(() => roster.filter((r) => r.kind === 'room'), [roster]);
+  const classes = useMemo(() => roster.filter((r) => r.kind === 'class'), [roster]);
+  const bookableRooms = useMemo(() => {
+    if (activeRole === 'eleve') {
+      return rooms.filter(
+        (r) => r.studentBookable || settings.studentBookableRoomIds.includes(r.id)
+      );
+    }
+    return rooms;
+  }, [rooms, activeRole, settings.studentBookableRoomIds]);
 
-  const classes = roster.filter((r) => r.kind === 'class');
-  const classNames = ['Toutes', ...classes.map((c) => c.name)];
-
-  const filteredSlots = schedule.filter(
-    (s) => filterClass === 'Toutes' || s.className === filterClass
+  const [resRoom, setResRoom] = useState<string>('');
+  const [resDate, setResDate] = useState<string>(getTodayIso());
+  const [resSlot, setResSlot] = useState<string>(
+    settings.timeSlots[0]?.start
+      ? `${settings.timeSlots[0].start}-${settings.timeSlots[0].end}`
+      : '08:00-08:55'
   );
+  const [resClass, setResClass] = useState<string>('');
+  const [resReason, setResReason] = useState<string>('');
+
+  const effectiveResRoom = resRoom || bookableRooms[0]?.name || '';
+  const startOfSelectedSlot = resSlot.split('-')[0] || '08:00';
+  const selectedDay = getSchoolDayFromIsoDate(resDate);
+
+  // Conflict check against EDT & existing reservations
+  const conflictWarning = useMemo(() => {
+    if (!effectiveResRoom || !resDate) return null;
+    if (selectedDay) {
+      const slotHit = schedule.find(
+        (s) =>
+          s.day === selectedDay &&
+          s.roomName.toLowerCase() === effectiveResRoom.toLowerCase() &&
+          s.startTime === startOfSelectedSlot &&
+          s.status !== 'cancelled' &&
+          !(s.cancelledDates || []).includes(resDate)
+      );
+      if (slotHit) {
+        return `Salle déjà occupée par le cours ${slotHit.subject} (${slotHit.className} — ${slotHit.teacherName}).`;
+      }
+    }
+    const existingHit = reservations.find((r) => {
+      const m = parseCommMeta(r);
+      return (
+        m.roomName?.toLowerCase() === effectiveResRoom.toLowerCase() &&
+        m.slotDate === resDate &&
+        m.slotTime === resSlot
+      );
+    });
+    if (existingHit) {
+      return `Déjà réservée : ${existingHit.title} (${existingHit.authorName}).`;
+    }
+    return null;
+  }, [effectiveResRoom, resDate, resSlot, selectedDay, schedule, startOfSelectedSlot, reservations]);
 
   const handleOpenAddRoster = (kind: RosterKind) => {
-    setAddKind(kind);
-    setRName('');
-    setRCode('');
-    setRClass(classes[0]?.name || '6ème A');
-    setRDetail('');
-    setRCap(25);
+    setIsEditingRoster(false);
+    setEditItem({
+      kind,
+      name: '',
+      code: '',
+      className: classes[0]?.name || '6ème A',
+      detail: '',
+      email: '',
+      capacity: kind === 'room' ? 30 : 25,
+      birthDate: '',
+      defaultRoom: '',
+      studentBookable: false,
+      subjectColor: '#152858',
+    });
+  };
+
+  const handleOpenEditRoster = (item: RosterItem) => {
+    setIsEditingRoster(true);
+    setEditItem({ ...item });
   };
 
   const submitRoster = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!addKind || !rName.trim()) return;
-    await onAddRoster({
-      kind: addKind,
-      name: rName.trim(),
-      code: rCode.trim(),
-      className: addKind === 'student' || addKind === 'group' ? rClass : '',
-      detail: rDetail.trim(),
-      capacity: rCap,
-      average: 0,
-    });
-    setAddKind(null);
-  };
-
-  const submitSlot = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!slotModal || !slotModal.subject || !slotModal.className) return;
-    await onSaveSlot(
+    if (!editItem || !editItem.name?.trim()) return;
+    await onSaveRoster(
       {
-        id: slotModal.id,
-        day: (slotModal.day as SchoolDay) || 'Lundi',
-        startTime: slotModal.startTime || '08:00',
-        endTime: slotModal.endTime || '09:00',
-        subject: slotModal.subject,
-        className: slotModal.className,
-        teacherName: slotModal.teacherName || 'À définir',
-        roomName: slotModal.roomName || 'Salle 101',
-        status: (slotModal.status as SlotStatus) || 'normal',
-        note: slotModal.note || '',
-        replacementTeacher: slotModal.replacementTeacher || '',
-        replacementRoom: slotModal.replacementRoom || '',
+        id: editItem.id,
+        kind: editItem.kind,
+        name: editItem.name.trim(),
+        code: editItem.code?.trim() || '',
+        className:
+          editItem.kind === 'student' || editItem.kind === 'group' ? editItem.className || '' : '',
+        detail: editItem.detail?.trim() || '',
+        email: editItem.email?.trim() || '',
+        capacity: Number(editItem.capacity) || 0,
+        average: editItem.average ?? 0,
+        birthDate: editItem.birthDate || '',
+        defaultRoom: editItem.defaultRoom || '',
+        studentBookable: Boolean(editItem.studentBookable),
+        subjectColor: editItem.subjectColor || '',
       },
-      slotIsEdit
+      isEditingRoster
     );
-    setSlotModal(null);
+    setEditItem(null);
   };
 
-  const renderTable = (items: RosterItem[], emptyText: string, showClass = false) => {
+  const submitReservation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!effectiveResRoom || !resReason.trim() || conflictWarning) return;
+    const title = `Réservation ${effectiveResRoom}`;
+    const body = `${resReason.trim()}${resClass ? ` — Classe : ${resClass}` : ''}`;
+    const dateLabel = `${resDate} · ${resSlot}`;
+    await onAddReservation(title, body, dateLabel, {
+      roomName: effectiveResRoom,
+      slotDate: resDate,
+      slotTime: resSlot,
+      className: resClass,
+      bookedByRole: activeRole,
+    });
+    setResReason('');
+  };
+
+  const renderTable = (
+    items: RosterItem[],
+    emptyText: string,
+    opts?: {
+      showClass?: boolean;
+      showBirthDate?: boolean;
+      showTeacherRoom?: boolean;
+      showRoomFlag?: boolean;
+      showColor?: boolean;
+    }
+  ) => {
     const q = search.trim().toLowerCase();
     const list = items.filter(
       (i) =>
         !q ||
         i.name.toLowerCase().includes(q) ||
         (i.detail || '').toLowerCase().includes(q) ||
-        (i.className || '').toLowerCase().includes(q)
+        (i.className || '').toLowerCase().includes(q) ||
+        (i.defaultRoom || '').toLowerCase().includes(q)
     );
     if (list.length === 0) {
       return (
@@ -134,46 +237,103 @@ export function ResourcesSection({
             <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400">
               <th className="py-2.5 px-4">Nom</th>
               <th className="py-2.5 px-4">Code</th>
-              {showClass && <th className="py-2.5 px-4">Classe</th>}
+              {opts?.showClass && <th className="py-2.5 px-4">Classe</th>}
+              {opts?.showBirthDate && <th className="py-2.5 px-4">Naissance</th>}
+              {opts?.showTeacherRoom && <th className="py-2.5 px-4">Salle habituelle</th>}
+              {opts?.showRoomFlag && <th className="py-2.5 px-4">Réserv. élèves</th>}
+              {opts?.showColor && <th className="py-2.5 px-4">Couleur</th>}
               <th className="py-2.5 px-4">Détails</th>
               <th className="py-2.5 px-4 text-right">Capacité</th>
-              {canEdit && <th className="py-2.5 px-4 text-right">Actions</th>}
+              {canManageRoster && <th className="py-2.5 px-4 text-right">Actions</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-            {list.map((item) => (
-              <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-slate-100">
-                  {item.name}
-                </td>
-                <td className="py-2.5 px-4 font-mono text-xs text-slate-500">
-                  {item.code || '—'}
-                </td>
-                {showClass && (
-                  <td className="py-2.5 px-4 text-slate-600 dark:text-slate-300">
-                    {item.className || '—'}
+            {list.map((item) => {
+              const studentBookable =
+                item.studentBookable || settings.studentBookableRoomIds.includes(item.id);
+              return (
+                <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                  <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-slate-100">
+                    {item.name}
                   </td>
-                )}
-                <td className="py-2.5 px-4 text-xs text-slate-500 dark:text-slate-400">
-                  {item.detail || '—'}
-                </td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                  {item.capacity || '—'}
-                </td>
-                {canEdit && (
-                  <td className="py-2.5 px-4 text-right">
-                    <button
-                      type="button"
-                      onClick={() => onDeleteRoster(item.id)}
-                      aria-label={`Supprimer ${item.name}`}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                  <td className="py-2.5 px-4 font-mono text-xs text-slate-500">
+                    {item.code || '—'}
                   </td>
-                )}
-              </tr>
-            ))}
+                  {opts?.showClass && (
+                    <td className="py-2.5 px-4 text-slate-600 dark:text-slate-300">
+                      {item.className || '—'}
+                    </td>
+                  )}
+                  {opts?.showBirthDate && (
+                    <td className="py-2.5 px-4 text-xs font-mono text-slate-500">
+                      {item.birthDate ? (
+                        <span className="inline-flex items-center gap-1">
+                          <Cake className="w-3 h-3 text-pink-500" />
+                          {item.birthDate}
+                        </span>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                  )}
+                  {opts?.showTeacherRoom && (
+                    <td className="py-2.5 px-4 text-xs font-mono text-slate-600 dark:text-slate-300">
+                      {item.defaultRoom || 'Auto'}
+                    </td>
+                  )}
+                  {opts?.showRoomFlag && (
+                    <td className="py-2.5 px-4 text-xs">
+                      {studentBookable ? (
+                        <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                          Oui
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">Non</span>
+                      )}
+                    </td>
+                  )}
+                  {opts?.showColor && (
+                    <td className="py-2.5 px-4">
+                      {item.subjectColor ? (
+                        <span
+                          className="inline-block w-4 h-4 rounded border border-slate-300 dark:border-slate-600"
+                          style={{ backgroundColor: item.subjectColor }}
+                          title={item.subjectColor}
+                        />
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                  )}
+                  <td className="py-2.5 px-4 text-xs text-slate-500 dark:text-slate-400">
+                    {item.detail || '—'}
+                  </td>
+                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                    {item.capacity || '—'}
+                  </td>
+                  {canManageRoster && (
+                    <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditRoster(item)}
+                        aria-label={`Modifier ${item.name}`}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-[var(--accent-text)] hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteRoster(item.id)}
+                        aria-label={`Supprimer ${item.name}`}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -188,12 +348,15 @@ export function ResourcesSection({
             Ressources &amp; Emploi du temps
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Gestion des cours, classes, élèves, équipes pédagogiques, salles et matières
+            EDT interactif, réservations de salles, classes, élèves, équipes pédagogiques et matières
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 no-print">
           {[
             { id: 'edt', label: 'Emploi du temps' },
+            ...(settings.modulesEnabled.reservations
+              ? [{ id: 'reservations', label: 'Réservations' }]
+              : []),
             { id: 'classes', label: 'Classes' },
             { id: 'eleves', label: 'Élèves' },
             { id: 'equipes', label: 'Professeurs' },
@@ -217,115 +380,190 @@ export function ResourcesSection({
       </div>
 
       {subTab === 'edt' && (
-        <div className="bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 no-print">
-            <div className="flex items-center gap-2">
-              <CalendarDays className="w-4 h-4 text-[var(--accent-text)]" />
-              <select
-                value={filterClass}
-                onChange={(e) => setFilterClass(e.target.value)}
-                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-medium"
-              >
-                {classNames.map((c) => (
-                  <option key={c} value={c}>{c === 'Toutes' ? 'Toutes les classes' : c}</option>
-                ))}
-              </select>
+        <TimetableSection
+          est={est}
+          roster={roster}
+          schedule={schedule}
+          settings={settings}
+          activeRole={activeRole}
+          currentTeacherName={currentTeacherName}
+          canEditEdt={canEditEdt}
+          canEditOwnOnly={canEditOwnEdtOnly}
+          onSaveSlot={onSaveSlot}
+          onDeleteSlot={onDeleteSlot}
+        />
+      )}
+
+      {subTab === 'reservations' && (
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CalendarClock className="w-4 h-4 text-[var(--accent-text)]" />
+                <h2 className="font-display text-base font-bold">Réserver une salle</h2>
+              </div>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                {activeRole === 'eleve'
+                  ? `Accès élève : ${bookableRooms.length} salle(s) autorisée(s) par l’administration`
+                  : `Toutes les salles disponibles (${bookableRooms.length})`}
+              </span>
             </div>
-            {canEdit && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSlotIsEdit(false);
-                  setSlotModal({
-                    day: 'Lundi',
-                    startTime: '08:00',
-                    endTime: '09:00',
-                    className: filterClass === 'Toutes' ? (classes[0]?.name || '6ème A') : filterClass,
-                    subject: 'Mathématiques',
-                    teacherName: 'M. Laurent Bernard',
-                    roomName: 'Salle 102',
-                    status: 'normal',
-                    note: '',
-                  });
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Ajouter un cours</span>
-              </button>
+
+            {!canManageReservations ? (
+              <div className="text-xs text-slate-500 p-4 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
+                Votre rôle actuel ne permet pas d’effectuer une réservation de salle.
+              </div>
+            ) : bookableRooms.length === 0 ? (
+              <div className="text-xs text-amber-800 dark:text-amber-200 p-4 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
+                {activeRole === 'eleve'
+                  ? 'Aucune salle n’est encore autorisée à la réservation pour les élèves. L’administration peut les activer dans Paramètres → Droits.'
+                  : 'Ajoutez d’abord des salles dans l’onglet Salles.'}
+              </div>
+            ) : (
+              <form onSubmit={submitReservation} className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1">Salle *</label>
+                    <select
+                      value={effectiveResRoom}
+                      onChange={(e) => setResRoom(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                    >
+                      {bookableRooms.map((r) => (
+                        <option key={r.id} value={r.name}>
+                          {r.name} {r.capacity ? `(${r.capacity} pl.)` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1">Date *</label>
+                    <input
+                      type="date"
+                      required
+                      value={resDate}
+                      onChange={(e) => setResDate(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1">Créneau *</label>
+                    <select
+                      value={resSlot}
+                      onChange={(e) => setResSlot(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
+                    >
+                      {settings.timeSlots.map((ts) => (
+                        <option key={ts.id} value={`${ts.start}-${ts.end}`}>
+                          {ts.start}–{ts.end} {ts.label ? `(${ts.label})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1">Classe (optionnel)</label>
+                    <select
+                      value={resClass}
+                      onChange={(e) => setResClass(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                    >
+                      <option value="">— Aucune / Groupe libre —</option>
+                      {classes.map((c) => (
+                        <option key={c.id} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {conflictWarning ? (
+                  <div className="flex items-center gap-2 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 rounded-lg px-3 py-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{conflictWarning}</span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-lg px-3 py-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>Salle libre sur ce créneau.</span>
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <input
+                    required
+                    value={resReason}
+                    onChange={(e) => setResReason(e.target.value)}
+                    placeholder="Motif de réservation (ex. Travail de groupe, réunion, soutien…)"
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={Boolean(conflictWarning)}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Réserver la salle
+                  </button>
+                </div>
+              </form>
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
-            {DAYS.map((day) => {
-              const daySlots = filteredSlots
-                .filter((s) => s.day === day)
-                .sort((a, b) => a.startTime.localeCompare(b.startTime));
-              return (
-                <div key={day} className="space-y-2.5">
-                  <div className="pb-2 border-b border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center justify-between">
-                    <span>{day}</span>
-                    <span className="font-mono text-slate-400 tabular-nums">{daySlots.length}</span>
-                  </div>
-                  {daySlots.length === 0 ? (
-                    <div className="text-xs text-slate-400 py-4 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-lg">
-                      Aucun cours
-                    </div>
-                  ) : (
-                    daySlots.map((slot) => {
-                      const cancelled = slot.status === 'cancelled';
-                      const replaced = slot.status === 'replaced';
-                      return (
-                        <button
-                          key={slot.id}
-                          type="button"
-                          onClick={() => {
-                            if (!canEdit) return;
-                            setSlotIsEdit(true);
-                            setSlotModal(slot);
-                          }}
-                          className={`w-full text-left rounded-lg border p-2.5 transition-colors cursor-pointer ${
-                            cancelled
-                              ? 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900'
-                              : replaced
-                                ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900'
-                                : 'bg-slate-50 dark:bg-[#0F161E] border-slate-200 dark:border-slate-700 hover:border-[var(--accent)]'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                            <span>{slot.startTime}–{slot.endTime}</span>
-                            {slot.status !== 'normal' && (
-                              <span className={cancelled ? 'text-red-700 dark:text-red-300 font-semibold' : 'text-amber-700 dark:text-amber-300 font-semibold'}>
-                                {STATUS_LABELS[slot.status]}
-                              </span>
-                            )}
-                          </div>
-                          <div className={`text-xs font-semibold mt-1 ${cancelled ? 'line-through text-red-900 dark:text-red-200' : 'text-slate-900 dark:text-slate-100'}`}>
-                            {slot.subject}
-                          </div>
-                          <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 truncate">
-                            {slot.className} · {slot.roomName}
-                          </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                            {slot.replacementTeacher || slot.teacherName}
-                          </div>
-                          {slot.note && (
-                            <div className="text-[10.5px] text-red-700 dark:text-red-300 mt-1 italic truncate">
-                              {slot.note}
-                            </div>
-                          )}
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              );
-            })}
+          <div className="bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200">
+              Réservations enregistrées ({reservations.length})
+            </div>
+            {reservations.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">
+                Aucune réservation pour le moment.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-500">
+                      <th className="py-2.5 px-4">Salle</th>
+                      <th className="py-2.5 px-4">Date &amp; Créneau</th>
+                      <th className="py-2.5 px-4">Motif</th>
+                      <th className="py-2.5 px-4">Par</th>
+                      {canManageReservations && <th className="py-2.5 px-4 text-right">Actions</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {reservations.map((res) => (
+                      <tr key={res.id}>
+                        <td className="py-2.5 px-4 font-semibold">{res.title}</td>
+                        <td className="py-2.5 px-4 font-mono text-xs text-slate-500">
+                          {res.dateLabel}
+                        </td>
+                        <td className="py-2.5 px-4 text-xs text-slate-700 dark:text-slate-300">
+                          {res.body}
+                        </td>
+                        <td className="py-2.5 px-4 text-xs text-slate-500">{res.authorName}</td>
+                        {canManageReservations && (
+                          <td className="py-2.5 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => onDeleteReservation(res.id)}
+                              className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
+                              aria-label="Annuler la réservation"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {subTab !== 'edt' && (
+      {subTab !== 'edt' && subTab !== 'reservations' && (
         <div className="bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
           <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 no-print">
             <div className="relative w-full sm:w-64">
@@ -338,53 +576,85 @@ export function ResourcesSection({
                 className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
               />
             </div>
-            {canEdit && (
+            {canManageRoster && (
               <div className="flex flex-wrap gap-2">
                 {subTab === 'classes' && (
                   <>
-                    <button type="button" onClick={() => handleOpenAddRoster('class')} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAddRoster('class')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+                    >
                       <Plus className="w-3.5 h-3.5" /> Nouvelle classe
                     </button>
-                    <button type="button" onClick={() => handleOpenAddRoster('group')} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAddRoster('group')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+                    >
                       <Plus className="w-3.5 h-3.5" /> Nouveau groupe
                     </button>
                   </>
                 )}
                 {subTab === 'eleves' && (
-                  <button type="button" onClick={() => handleOpenAddRoster('student')} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenAddRoster('student')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+                  >
                     <Plus className="w-3.5 h-3.5" /> Ajouter un élève
                   </button>
                 )}
                 {subTab === 'equipes' && (
                   <>
-                    <button type="button" onClick={() => handleOpenAddRoster('teacher')} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAddRoster('teacher')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+                    >
                       <Plus className="w-3.5 h-3.5" /> Ajouter un professeur
                     </button>
-                    <button type="button" onClick={() => handleOpenAddRoster('staff')} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAddRoster('staff')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+                    >
                       <Plus className="w-3.5 h-3.5" /> Ajouter personnel
                     </button>
                   </>
                 )}
                 {subTab === 'salles' && (
                   <>
-                    <button type="button" onClick={() => handleOpenAddRoster('room')} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAddRoster('room')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+                    >
                       <Plus className="w-3.5 h-3.5" /> Ajouter une salle
                     </button>
                     <button
                       type="button"
-                      onClick={() => onAddReservation('Réservation CDI', 'Séance recherche documentaire 6ème A', 'Mardi 10:05')}
+                      onClick={() => setSubTab('reservations')}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
                     >
-                      <Plus className="w-3.5 h-3.5" /> Réserver
+                      <CalendarClock className="w-3.5 h-3.5" /> Réserver une salle
                     </button>
                   </>
                 )}
                 {subTab === 'matieres' && (
                   <>
-                    <button type="button" onClick={() => handleOpenAddRoster('subject')} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAddRoster('subject')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+                    >
                       <Plus className="w-3.5 h-3.5" /> Nouvelle matière
                     </button>
-                    <button type="button" onClick={() => handleOpenAddRoster('material')} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAddRoster('material')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+                    >
                       <Plus className="w-3.5 h-3.5" /> Ajouter matériel
                     </button>
                   </>
@@ -394,107 +664,198 @@ export function ResourcesSection({
           </div>
 
           {subTab === 'classes' &&
-            renderTable(roster.filter((r) => r.kind === 'class' || r.kind === 'group'), 'Aucune classe enregistrée.', true)}
+            renderTable(
+              roster.filter((r) => r.kind === 'class' || r.kind === 'group'),
+              'Aucune classe enregistrée.',
+              { showClass: true }
+            )}
           {subTab === 'eleves' &&
-            renderTable(roster.filter((r) => r.kind === 'student'), 'Aucun élève affiché dans la liste.', true)}
+            renderTable(
+              roster.filter((r) => r.kind === 'student'),
+              'Aucun élève affiché dans la liste.',
+              { showClass: true, showBirthDate: true }
+            )}
           {subTab === 'equipes' &&
-            renderTable(roster.filter((r) => r.kind === 'teacher' || r.kind === 'staff'), 'Aucun membre d’équipe.')}
-          {subTab === 'salles' && (
-            <>
-              {renderTable(roster.filter((r) => r.kind === 'room'), 'Aucune salle enregistrée.')}
-              {reservations.length > 0 && (
-                <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                  <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">Réservations récentes</div>
-                  {reservations.map((res) => (
-                    <div key={res.id} className="text-xs text-slate-600 dark:text-slate-300 flex justify-between">
-                      <span><strong>{res.title}</strong> — {res.body}</span>
-                      <span className="font-mono text-slate-400">{res.dateLabel}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
+            renderTable(
+              roster.filter((r) => r.kind === 'teacher' || r.kind === 'staff'),
+              'Aucun membre d’équipe.',
+              { showTeacherRoom: true }
+            )}
+          {subTab === 'salles' &&
+            renderTable(
+              roster.filter((r) => r.kind === 'room'),
+              'Aucune salle enregistrée.',
+              { showRoomFlag: true }
+            )}
           {subTab === 'matieres' &&
-            renderTable(roster.filter((r) => r.kind === 'subject' || r.kind === 'material'), 'Aucune matière ou matériel.')}
+            renderTable(
+              roster.filter((r) => r.kind === 'subject' || r.kind === 'material'),
+              'Aucune matière ou matériel.',
+              { showColor: true }
+            )}
         </div>
       )}
 
-      {/* Slot edit/create modal */}
-      {slotModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4" onClick={() => setSlotModal(null)}>
-          <form onSubmit={submitSlot} onClick={(e) => e.stopPropagation()} className="w-full max-w-lg bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-6 space-y-4">
+      {/* Add / Edit roster modal */}
+      {editItem && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4"
+          onClick={() => setEditItem(null)}
+        >
+          <form
+            onSubmit={submitRoster}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-6 space-y-4"
+          >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-lg font-bold">
-                {slotIsEdit ? 'Modifier le cours' : 'Ajouter un cours'}
+                {isEditingRoster ? 'Modifier la fiche' : 'Ajouter un élément'} ({editItem.kind})
               </h2>
-              <button type="button" onClick={() => setSlotModal(null)} className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"><X className="w-4 h-4" /></button>
+              <button
+                type="button"
+                onClick={() => setEditItem(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            <div className="grid grid-cols-3 gap-3">
-              <select value={slotModal.day || 'Lundi'} onChange={(e) => setSlotModal({ ...slotModal, day: e.target.value as SchoolDay })} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm">
-                {DAYS.map((d) => <option key={d} value={d}>{d}</option>)}
-              </select>
-              <input value={slotModal.startTime || ''} onChange={(e) => setSlotModal({ ...slotModal, startTime: e.target.value })} placeholder="08:00" className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm font-mono" />
-              <input value={slotModal.endTime || ''} onChange={(e) => setSlotModal({ ...slotModal, endTime: e.target.value })} placeholder="09:00" className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm font-mono" />
+
+            <div>
+              <label className="block text-[11px] font-medium mb-1">Nom complet / libellé *</label>
+              <input
+                required
+                value={editItem.name || ''}
+                onChange={(e) => setEditItem({ ...editItem, name: e.target.value })}
+                placeholder={editItem.kind === 'student' ? 'DUPONT Lucas' : 'Libellé'}
+                className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
+              />
             </div>
+
             <div className="grid grid-cols-2 gap-3">
-              <input required value={slotModal.subject || ''} onChange={(e) => setSlotModal({ ...slotModal, subject: e.target.value })} placeholder="Matière" className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm" />
-              <input required value={slotModal.className || ''} onChange={(e) => setSlotModal({ ...slotModal, className: e.target.value })} placeholder="Classe" className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm" />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <input value={slotModal.teacherName || ''} onChange={(e) => setSlotModal({ ...slotModal, teacherName: e.target.value })} placeholder="Professeur" className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm" />
-              <input value={slotModal.roomName || ''} onChange={(e) => setSlotModal({ ...slotModal, roomName: e.target.value })} placeholder="Salle" className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm" />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <select value={slotModal.status || 'normal'} onChange={(e) => setSlotModal({ ...slotModal, status: e.target.value as SlotStatus })} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm">
-                <option value="normal">Maintenu</option>
-                <option value="cancelled">Annulé</option>
-                <option value="replaced">Remplacé</option>
-                <option value="room_changed">Salle modifiée</option>
-              </select>
-              <input value={slotModal.note || ''} onChange={(e) => setSlotModal({ ...slotModal, note: e.target.value })} placeholder="Motif (ex. Prérentrée Prof.)" className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm" />
-            </div>
-            <div className="flex items-center justify-between pt-2">
-              {slotIsEdit && slotModal.id ? (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await onDeleteSlot(slotModal.id!);
-                    setSlotModal(null);
-                  }}
-                  className="text-xs font-medium text-red-600 hover:underline cursor-pointer"
-                >
-                  Supprimer le cours
-                </button>
-              ) : (
-                <span />
-              )}
-              <div className="flex gap-2">
-                <button type="button" onClick={() => setSlotModal(null)} className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm cursor-pointer">Annuler</button>
-                <button type="submit" className="px-4 py-2 rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer">Enregistrer</button>
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Code</label>
+                <input
+                  value={editItem.code || ''}
+                  onChange={(e) => setEditItem({ ...editItem, code: e.target.value })}
+                  placeholder="Code"
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Capacité</label>
+                <input
+                  type="number"
+                  value={editItem.capacity ?? 0}
+                  onChange={(e) => setEditItem({ ...editItem, capacity: Number(e.target.value) })}
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm tabular-nums"
+                />
               </div>
             </div>
-          </form>
-        </div>
-      )}
 
-      {/* Add roster modal */}
-      {addKind && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4" onClick={() => setAddKind(null)}>
-          <form onSubmit={submitRoster} onClick={(e) => e.stopPropagation()} className="w-full max-w-md bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-6 space-y-4">
-            <h2 className="font-display text-lg font-bold">Ajouter un élément ({addKind})</h2>
-            <input required value={rName} onChange={(e) => setRName(e.target.value)} placeholder="Nom complet / libellé *" className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm" />
-            <div className="grid grid-cols-2 gap-3">
-              <input value={rCode} onChange={(e) => setRCode(e.target.value)} placeholder="Code" className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm font-mono" />
-              <input type="number" value={rCap} onChange={(e) => setRCap(Number(e.target.value))} placeholder="Capacité" className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm tabular-nums" />
-            </div>
-            {(addKind === 'student' || addKind === 'group') && (
-              <input value={rClass} onChange={(e) => setRClass(e.target.value)} placeholder="Classe (ex. 6ème A)" className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm" />
+            {(editItem.kind === 'student' || editItem.kind === 'group') && (
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Classe</label>
+                <input
+                  list="proedt-roster-classes"
+                  value={editItem.className || ''}
+                  onChange={(e) => setEditItem({ ...editItem, className: e.target.value })}
+                  placeholder="6ème A"
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
+                />
+                <datalist id="proedt-roster-classes">
+                  {classes.map((c) => (
+                    <option key={c.id} value={c.name} />
+                  ))}
+                </datalist>
+              </div>
             )}
-            <input value={rDetail} onChange={(e) => setRDetail(e.target.value)} placeholder="Précision / discipline / localisation" className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm" />
+
+            {editItem.kind === 'student' && (
+              <div>
+                <label className="block text-[11px] font-medium mb-1">
+                  Date de naissance (icône gâteau sur l’appel)
+                </label>
+                <input
+                  type="date"
+                  value={editItem.birthDate || ''}
+                  onChange={(e) => setEditItem({ ...editItem, birthDate: e.target.value })}
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm font-mono"
+                />
+              </div>
+            )}
+
+            {editItem.kind === 'teacher' && (
+              <div>
+                <label className="block text-[11px] font-medium mb-1">
+                  Salle attribuée automatiquement
+                </label>
+                <input
+                  list="proedt-roster-rooms"
+                  value={editItem.defaultRoom || ''}
+                  onChange={(e) => setEditItem({ ...editItem, defaultRoom: e.target.value })}
+                  placeholder="Ex. Salle 204"
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
+                />
+                <datalist id="proedt-roster-rooms">
+                  {rooms.map((r) => (
+                    <option key={r.id} value={r.name} />
+                  ))}
+                </datalist>
+              </div>
+            )}
+
+            {editItem.kind === 'room' && (
+              <label className="flex items-center gap-2 text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editItem.studentBookable)}
+                  onChange={(e) => setEditItem({ ...editItem, studentBookable: e.target.checked })}
+                />
+                <span>Autoriser les élèves à réserver cette salle</span>
+              </label>
+            )}
+
+            {editItem.kind === 'subject' && (
+              <div className="flex items-center gap-3">
+                <label className="text-[11px] font-medium">Couleur sur l’EDT</label>
+                <input
+                  type="color"
+                  value={editItem.subjectColor || '#152858'}
+                  onChange={(e) => setEditItem({ ...editItem, subjectColor: e.target.value })}
+                  className="h-9 w-12 rounded border border-slate-300 dark:border-slate-700 cursor-pointer"
+                />
+                <span className="font-mono text-xs text-slate-500">
+                  {editItem.subjectColor || '#152858'}
+                </span>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] font-medium mb-1">
+                Précision / discipline / localisation
+              </label>
+              <input
+                value={editItem.detail || ''}
+                onChange={(e) => setEditItem({ ...editItem, detail: e.target.value })}
+                placeholder="Optionnel"
+                className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
+              />
+            </div>
+
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setAddKind(null)} className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm cursor-pointer">Annuler</button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer">Ajouter</button>
+              <button
+                type="button"
+                onClick={() => setEditItem(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+              >
+                {isEditingRoster ? 'Mettre à jour' : 'Ajouter'}
+              </button>
             </div>
           </form>
         </div>

@@ -23,6 +23,7 @@ import type {
   AttendanceRecord,
   CommItem,
   Establishment,
+  EstablishmentSettings,
   Evaluation,
   HomeworkEntry,
   PublicDoc,
@@ -32,6 +33,7 @@ import type {
   SupportTicket,
   TicketReply,
 } from '../types/proedt';
+import { mergeEstablishmentSettings } from '../lib/portalUtils';
 import { DEFAULT_ACCENT_COLOR, mergeSiteConfig, type SiteConfig } from '../types/siteConfig';
 
 export function sanitizeId(input: string): string {
@@ -205,6 +207,7 @@ export async function deleteEstablishment(estId: string): Promise<void> {
     'homework',
     'comms',
     'notes',
+    'settings',
   ];
   try {
     for (const sub of subcollections) {
@@ -279,13 +282,14 @@ export async function fetchEstablishmentBundle(estId: string): Promise<{
 
 export async function saveRosterItem(
   estId: string,
-  item: Omit<RosterItem, 'id'> & { id?: string }
+  item: Omit<RosterItem, 'id'> & { id?: string },
+  isUpdate = false
 ): Promise<RosterItem> {
   const id = item.id || generateSafeDocId(item.kind);
   const path = `establishments/${estId}/roster/${id}`;
   try {
-    await setDoc(doc(db, 'establishments', estId, 'roster', id), {
-      estId,
+    const ref = doc(db, 'establishments', estId, 'roster', id);
+    const payload = {
       kind: item.kind,
       name: item.name.trim().slice(0, 140),
       code: (item.code || '').slice(0, 40),
@@ -294,13 +298,25 @@ export async function saveRosterItem(
       email: (item.email || '').slice(0, 200),
       capacity: item.capacity ?? 0,
       average: item.average ?? 0,
-      ownerId: item.ownerId,
-      createdAt: serverTimestamp(),
+      birthDate: (item.birthDate || '').slice(0, 20),
+      defaultRoom: (item.defaultRoom || '').slice(0, 60),
+      studentBookable: Boolean(item.studentBookable),
+      subjectColor: (item.subjectColor || '').slice(0, 20),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (isUpdate) {
+      await updateDoc(ref, payload);
+    } else {
+      await setDoc(ref, {
+        ...payload,
+        estId,
+        ownerId: item.ownerId,
+        createdAt: serverTimestamp(),
+      });
+    }
     return { ...item, id, estId };
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    handleFirestoreError(error, isUpdate ? OperationType.UPDATE : OperationType.CREATE, path);
   }
 }
 
@@ -322,41 +338,35 @@ export async function saveScheduleSlot(
   const path = `establishments/${estId}/schedule/${id}`;
   try {
     const ref = doc(db, 'establishments', estId, 'schedule', id);
+    const cancelledDates = (slot.cancelledDates || []).slice(0, 80);
+    const common = {
+      day: slot.day,
+      startTime: slot.startTime.slice(0, 10),
+      endTime: slot.endTime.slice(0, 10),
+      subject: slot.subject.slice(0, 100),
+      className: slot.className.slice(0, 60),
+      teacherName: slot.teacherName.slice(0, 120),
+      roomName: slot.roomName.slice(0, 60),
+      status: slot.status,
+      weekType: slot.weekType || 'AB',
+      cancelledDates,
+      color: (slot.color || '').slice(0, 20),
+      note: (slot.note || '').slice(0, 300),
+      replacementTeacher: (slot.replacementTeacher || '').slice(0, 120),
+      replacementRoom: (slot.replacementRoom || '').slice(0, 60),
+      updatedAt: serverTimestamp(),
+    };
     if (isUpdate) {
-      await updateDoc(ref, {
-        day: slot.day,
-        startTime: slot.startTime.slice(0, 10),
-        endTime: slot.endTime.slice(0, 10),
-        subject: slot.subject.slice(0, 100),
-        className: slot.className.slice(0, 60),
-        teacherName: slot.teacherName.slice(0, 120),
-        roomName: slot.roomName.slice(0, 60),
-        status: slot.status,
-        note: (slot.note || '').slice(0, 300),
-        replacementTeacher: (slot.replacementTeacher || '').slice(0, 120),
-        replacementRoom: (slot.replacementRoom || '').slice(0, 60),
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(ref, common);
     } else {
       await setDoc(ref, {
+        ...common,
         estId,
-        day: slot.day,
-        startTime: slot.startTime.slice(0, 10),
-        endTime: slot.endTime.slice(0, 10),
-        subject: slot.subject.slice(0, 100),
-        className: slot.className.slice(0, 60),
-        teacherName: slot.teacherName.slice(0, 120),
-        roomName: slot.roomName.slice(0, 60),
-        status: slot.status,
-        note: (slot.note || '').slice(0, 300),
-        replacementTeacher: (slot.replacementTeacher || '').slice(0, 120),
-        replacementRoom: (slot.replacementRoom || '').slice(0, 60),
         ownerId: slot.ownerId,
         createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
     }
-    return { ...slot, id, estId };
+    return { ...slot, id, estId, weekType: slot.weekType || 'AB', cancelledDates };
   } catch (error) {
     handleFirestoreError(error, isUpdate ? OperationType.UPDATE : OperationType.CREATE, path);
   }
@@ -372,36 +382,29 @@ export async function saveEvaluation(
   const trimmedScores = (ev.scores || []).slice(0, 60);
   try {
     const ref = doc(db, 'establishments', estId, 'evaluations', id);
+    const common = {
+      title: ev.title.slice(0, 140),
+      subject: ev.subject.slice(0, 100),
+      className: ev.className.slice(0, 60),
+      period: ev.period,
+      date: ev.date.slice(0, 20),
+      coefficient: ev.coefficient,
+      maxScore: ev.maxScore,
+      isOptional: Boolean(ev.isOptional),
+      comment: (ev.comment || '').slice(0, 1000),
+      average: ev.average ?? 0,
+      gradesCount: ev.gradesCount ?? trimmedScores.length,
+      scores: trimmedScores,
+      updatedAt: serverTimestamp(),
+    };
     if (isUpdate) {
-      await updateDoc(ref, {
-        title: ev.title.slice(0, 140),
-        subject: ev.subject.slice(0, 100),
-        className: ev.className.slice(0, 60),
-        period: ev.period,
-        date: ev.date.slice(0, 20),
-        coefficient: ev.coefficient,
-        maxScore: ev.maxScore,
-        average: ev.average ?? 0,
-        gradesCount: ev.gradesCount ?? trimmedScores.length,
-        scores: trimmedScores,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(ref, common);
     } else {
       await setDoc(ref, {
+        ...common,
         estId,
-        title: ev.title.slice(0, 140),
-        subject: ev.subject.slice(0, 100),
-        className: ev.className.slice(0, 60),
-        period: ev.period,
-        date: ev.date.slice(0, 20),
-        coefficient: ev.coefficient,
-        maxScore: ev.maxScore,
-        average: ev.average ?? 0,
-        gradesCount: ev.gradesCount ?? trimmedScores.length,
-        scores: trimmedScores,
         ownerId: ev.ownerId,
         createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
     }
     return { ...ev, id, estId, scores: trimmedScores };
@@ -419,30 +422,31 @@ export async function saveAttendance(
   const path = `establishments/${estId}/attendance/${id}`;
   try {
     const ref = doc(db, 'establishments', estId, 'attendance', id);
+    const common = {
+      studentName: rec.studentName.slice(0, 120),
+      className: rec.className.slice(0, 60),
+      type: rec.type,
+      status: rec.status || rec.type,
+      date: rec.date.slice(0, 20),
+      sessionDateIso: (rec.sessionDateIso || '').slice(0, 20),
+      slot: rec.slot.slice(0, 20),
+      reason: (rec.reason || '').slice(0, 300),
+      observation: (rec.observation || '').slice(0, 500),
+      minutesLate: typeof rec.minutesLate === 'number' ? rec.minutesLate : 0,
+      flags: (rec.flags || []).slice(0, 12),
+      teacherName: (rec.teacherName || '').slice(0, 120),
+      subject: (rec.subject || '').slice(0, 100),
+      justified: rec.justified,
+      updatedAt: serverTimestamp(),
+    };
     if (isUpdate) {
-      await updateDoc(ref, {
-        studentName: rec.studentName.slice(0, 120),
-        className: rec.className.slice(0, 60),
-        type: rec.type,
-        date: rec.date.slice(0, 20),
-        slot: rec.slot.slice(0, 20),
-        reason: (rec.reason || '').slice(0, 300),
-        justified: rec.justified,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(ref, common);
     } else {
       await setDoc(ref, {
+        ...common,
         estId,
-        studentName: rec.studentName.slice(0, 120),
-        className: rec.className.slice(0, 60),
-        type: rec.type,
-        date: rec.date.slice(0, 20),
-        slot: rec.slot.slice(0, 20),
-        reason: (rec.reason || '').slice(0, 300),
-        justified: rec.justified,
         ownerId: rec.ownerId,
         createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
     }
     return { ...rec, id, estId };
@@ -501,33 +505,65 @@ export async function saveCommItem(
   const path = `establishments/${estId}/comms/${id}`;
   try {
     const ref = doc(db, 'establishments', estId, 'comms', id);
+    const common = {
+      kind: item.kind,
+      title: item.title.slice(0, 160),
+      body: item.body.slice(0, 2000),
+      authorName: item.authorName.slice(0, 120),
+      target: (item.target || '').slice(0, 120),
+      dateLabel: (item.dateLabel || '').slice(0, 60),
+      metaJson: (item.metaJson || '').slice(0, 20000),
+      updatedAt: serverTimestamp(),
+    };
     if (isUpdate) {
-      await updateDoc(ref, {
-        kind: item.kind,
-        title: item.title.slice(0, 160),
-        body: item.body.slice(0, 2000),
-        authorName: item.authorName.slice(0, 120),
-        target: (item.target || '').slice(0, 120),
-        dateLabel: (item.dateLabel || '').slice(0, 60),
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(ref, common);
     } else {
       await setDoc(ref, {
+        ...common,
         estId,
-        kind: item.kind,
-        title: item.title.slice(0, 160),
-        body: item.body.slice(0, 2000),
-        authorName: item.authorName.slice(0, 120),
-        target: (item.target || '').slice(0, 120),
-        dateLabel: (item.dateLabel || '').slice(0, 60),
         ownerId: item.ownerId,
         createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
     }
     return { ...item, id, estId };
   } catch (error) {
     handleFirestoreError(error, isUpdate ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function fetchEstablishmentSettings(
+  estId: string
+): Promise<EstablishmentSettings | null> {
+  const path = `establishments/${estId}/settings/main`;
+  try {
+    const snap = await getDoc(doc(db, 'establishments', estId, 'settings', 'main'));
+    if (!snap.exists()) return null;
+    const raw = snap.data().settingsJson;
+    if (typeof raw === 'string' && raw.length > 0) {
+      return mergeEstablishmentSettings(JSON.parse(raw) as Partial<EstablishmentSettings>);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveEstablishmentSettings(
+  estId: string,
+  settings: EstablishmentSettings,
+  updatedBy: string
+): Promise<void> {
+  const path = `establishments/${estId}/settings/main`;
+  try {
+    const json = JSON.stringify(settings).slice(0, 29500);
+    await setDoc(doc(db, 'establishments', estId, 'settings', 'main'), {
+      estId,
+      settingsJson: json,
+      updatedBy,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 

@@ -1,0 +1,1692 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Ban,
+  CalendarDays,
+  Check,
+  ClipboardCopy,
+  ClipboardPaste,
+  Copy,
+  Info,
+  Pencil,
+  Plus,
+  Printer,
+  RotateCcw,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  Establishment,
+  EstablishmentSettings,
+  RosterItem,
+  ScheduleSlot,
+  SchoolDay,
+  SlotStatus,
+  UserSpaceRole,
+  WeekType,
+} from '../../types/proedt';
+import {
+  SCHOOL_DAYS,
+  autoPickRoomForTeacher,
+  formatTeacherInitials,
+  getSchoolDayFromIsoDate,
+  getTodayIso,
+  isSlotCancelledOnDate,
+  isWednesdayAfternoon,
+  timeToMinutes,
+} from '../../lib/portalUtils';
+
+type FilterMode = 'class' | 'teacher' | 'room' | 'all';
+
+interface ContextMenuState {
+  x: number;
+  y: number;
+  slot?: ScheduleSlot;
+  day: SchoolDay;
+  startTime: string;
+  endTime: string;
+  weekType?: WeekType;
+}
+
+interface PrintOptions {
+  title: string;
+  orientation: 'landscape' | 'portrait';
+  format: 'A4' | 'A3';
+  weekMode: 'AB' | 'A' | 'B';
+  showRooms: boolean;
+  showInitials: boolean;
+  showLegend: boolean;
+  colorMode: 'color' | 'bw';
+}
+
+const STATUS_LABELS: Record<SlotStatus, string> = {
+  normal: 'Maintenu',
+  cancelled: 'Annulé',
+  replaced: 'Remplacé',
+  room_changed: 'Salle modifiée',
+};
+
+const SUBJECT_COLOR_FALLBACK = '#152858';
+
+function getSlotKey(day: SchoolDay, start: string) {
+  return `${day}__${start}`;
+}
+
+export function TimetableSection({
+  est,
+  roster,
+  schedule,
+  settings,
+  activeRole,
+  currentTeacherName,
+  canEditEdt,
+  canEditOwnOnly,
+  onSaveSlot,
+  onDeleteSlot,
+}: {
+  est: Establishment;
+  roster: RosterItem[];
+  schedule: ScheduleSlot[];
+  settings: EstablishmentSettings;
+  activeRole: UserSpaceRole;
+  currentTeacherName: string;
+  canEditEdt: boolean;
+  canEditOwnOnly: boolean;
+  onSaveSlot: (
+    slot: Omit<ScheduleSlot, 'id' | 'estId' | 'ownerId'> & { id?: string },
+    isUpdate: boolean
+  ) => Promise<void>;
+  onDeleteSlot: (id: string) => Promise<void>;
+}) {
+  const classes = useMemo(() => roster.filter((r) => r.kind === 'class'), [roster]);
+  const teachers = useMemo(() => roster.filter((r) => r.kind === 'teacher'), [roster]);
+  const rooms = useMemo(() => roster.filter((r) => r.kind === 'room'), [roster]);
+  const subjects = useMemo(() => roster.filter((r) => r.kind === 'subject'), [roster]);
+
+  const subjectColorMap = useMemo(() => {
+    const map = new Map<string, string>();
+    subjects.forEach((s) => {
+      if (s.subjectColor) map.set(s.name.toLowerCase(), s.subjectColor);
+    });
+    return map;
+  }, [subjects]);
+
+  const [filterMode, setFilterMode] = useState<FilterMode>(classes.length > 0 ? 'class' : 'all');
+  const [filterValue, setFilterValue] = useState<string>(classes[0]?.name || '');
+  const [weekMode, setWeekMode] = useState<'AB' | 'A' | 'B'>('AB');
+  const [refDateIso, setRefDateIso] = useState<string>(getTodayIso());
+  const [showInitials, setShowInitials] = useState<boolean>(settings.showTeacherInitials);
+  const [showRooms, setShowRooms] = useState<boolean>(true);
+
+  const [selectedSlot, setSelectedSlot] = useState<ScheduleSlot | null>(null);
+  const [selectedEmptyCell, setSelectedEmptyCell] = useState<{
+    day: SchoolDay;
+    startTime: string;
+    endTime: string;
+    weekType: WeekType;
+  } | null>(null);
+
+  const [infoSlot, setInfoSlot] = useState<ScheduleSlot | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [clipboardSlot, setClipboardSlot] = useState<ScheduleSlot | null>(null);
+
+  // Edit / Create modal
+  const [slotModal, setSlotModal] = useState<Partial<ScheduleSlot> | null>(null);
+  const [slotIsEdit, setSlotIsEdit] = useState(false);
+  const [cancelDateInput, setCancelDateInput] = useState<string>(getTodayIso());
+
+  // Print modal
+  const [printOpen, setPrintOpen] = useState(false);
+  const [printActive, setPrintActive] = useState(false);
+  const [printOpts, setPrintOpts] = useState<PrintOptions>({
+    title: '',
+    orientation: 'landscape',
+    format: 'A4',
+    weekMode: 'AB',
+    showRooms: true,
+    showInitials: settings.showTeacherInitials,
+    showLegend: true,
+    colorMode: 'color',
+  });
+
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setShowInitials(settings.showTeacherInitials);
+  }, [settings.showTeacherInitials]);
+
+  useEffect(() => {
+    if (filterMode === 'class' && !filterValue && classes.length > 0) {
+      setFilterValue(classes[0].name);
+    } else if (filterMode === 'teacher' && !filterValue && teachers.length > 0) {
+      setFilterValue(teachers[0].name);
+    } else if (filterMode === 'room' && !filterValue && rooms.length > 0) {
+      setFilterValue(rooms[0].name);
+    }
+  }, [filterMode, filterValue, classes, teachers, rooms]);
+
+  // Close context menu on outside click / Esc
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setContextMenu(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setContextMenu(null);
+        setInfoSlot(null);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
+  const canModifySlot = (slot?: ScheduleSlot) => {
+    if (!canEditEdt) return false;
+    if (!canEditOwnOnly) return true;
+    if (!slot) return true;
+    return (
+      !currentTeacherName ||
+      slot.teacherName.toLowerCase() === currentTeacherName.toLowerCase()
+    );
+  };
+
+  // Filtered slots based on mode & value
+  const activeWeekFilter = printActive ? printOpts.weekMode : weekMode;
+
+  const filteredSlots = useMemo(() => {
+    return schedule.filter((s) => {
+      if (filterMode === 'class' && filterValue && s.className !== filterValue) return false;
+      if (filterMode === 'teacher' && filterValue && s.teacherName !== filterValue) return false;
+      if (filterMode === 'room' && filterValue && s.roomName !== filterValue) return false;
+      const wt = s.weekType || 'AB';
+      if (activeWeekFilter === 'A' && wt === 'B') return false;
+      if (activeWeekFilter === 'B' && wt === 'A') return false;
+      return true;
+    });
+  }, [schedule, filterMode, filterValue, activeWeekFilter]);
+
+  const timeSlots = useMemo(() => {
+    return [...settings.timeSlots].sort(
+      (a, b) => timeToMinutes(a.start) - timeToMinutes(b.start)
+    );
+  }, [settings.timeSlots]);
+
+  // Index slots into grid cells
+  const cellSlotsMap = useMemo(() => {
+    const map = new Map<string, ScheduleSlot[]>();
+    for (const s of filteredSlots) {
+      // Match to closest configured time slot by start time
+      const sMin = timeToMinutes(s.startTime);
+      let targetStart = s.startTime;
+      const exact = timeSlots.find((ts) => ts.start === s.startTime);
+      if (exact) {
+        targetStart = exact.start;
+      } else {
+        const inside = timeSlots.find(
+          (ts) => sMin >= timeToMinutes(ts.start) && sMin < timeToMinutes(ts.end)
+        );
+        if (inside) targetStart = inside.start;
+      }
+      const key = getSlotKey(s.day, targetStart);
+      const list = map.get(key) || [];
+      list.push(s);
+      map.set(key, list);
+    }
+    return map;
+  }, [filteredSlots, timeSlots]);
+
+  const openCreateModal = (
+    day: SchoolDay,
+    startTime: string,
+    endTime: string,
+    wt: WeekType = 'AB'
+  ) => {
+    if (!canEditEdt) return;
+    const defaultTeacher =
+      filterMode === 'teacher' && filterValue
+        ? filterValue
+        : canEditOwnOnly && currentTeacherName
+          ? currentTeacherName
+          : teachers[0]?.name || 'À définir';
+    const pickedRoom = autoPickRoomForTeacher(defaultTeacher, day, startTime, roster, schedule);
+    setSlotIsEdit(false);
+    setSlotModal({
+      day,
+      startTime,
+      endTime,
+      className:
+        filterMode === 'class' && filterValue ? filterValue : classes[0]?.name || '6ème A',
+      subject: subjects[0]?.name || 'Mathématiques',
+      teacherName: defaultTeacher,
+      roomName: filterMode === 'room' && filterValue ? filterValue : pickedRoom,
+      status: 'normal',
+      weekType: wt,
+      cancelledDates: [],
+      note: '',
+      replacementTeacher: '',
+      replacementRoom: '',
+    });
+    setCancelDateInput(refDateIso);
+  };
+
+  const openEditModal = (slot: ScheduleSlot) => {
+    if (!canModifySlot(slot)) {
+      setInfoSlot(slot);
+      return;
+    }
+    setSlotIsEdit(true);
+    setSlotModal({
+      ...slot,
+      weekType: slot.weekType || 'AB',
+      cancelledDates: slot.cancelledDates ? [...slot.cancelledDates] : [],
+    });
+    setCancelDateInput(refDateIso);
+  };
+
+  const handleDuplicate = async (slot: ScheduleSlot) => {
+    if (!canModifySlot(slot)) return;
+    const nextTsIndex = timeSlots.findIndex((ts) => ts.start === slot.startTime) + 1;
+    const nextTs = timeSlots[nextTsIndex];
+    const targetStart = nextTs?.start || slot.startTime;
+    const targetEnd = nextTs?.end || slot.endTime;
+    const copy: Omit<ScheduleSlot, 'id' | 'estId' | 'ownerId'> = {
+      day: slot.day,
+      startTime: targetStart,
+      endTime: targetEnd,
+      subject: slot.subject,
+      className: slot.className,
+      teacherName: slot.teacherName,
+      roomName: slot.roomName,
+      status: 'normal',
+      weekType: slot.weekType || 'AB',
+      cancelledDates: [],
+      color: slot.color || '',
+      note: slot.note || '',
+      replacementTeacher: '',
+      replacementRoom: '',
+    };
+    await onSaveSlot(copy, false);
+  };
+
+  const handlePaste = async (
+    day: SchoolDay,
+    startTime: string,
+    endTime: string,
+    wt: WeekType = 'AB'
+  ) => {
+    if (!clipboardSlot || !canEditEdt) return;
+    await onSaveSlot(
+      {
+        day,
+        startTime,
+        endTime,
+        subject: clipboardSlot.subject,
+        className: clipboardSlot.className,
+        teacherName: clipboardSlot.teacherName,
+        roomName:
+          clipboardSlot.roomName ||
+          autoPickRoomForTeacher(clipboardSlot.teacherName, day, startTime, roster, schedule),
+        status: 'normal',
+        weekType: wt === 'AB' ? clipboardSlot.weekType || 'AB' : wt,
+        cancelledDates: [],
+        color: clipboardSlot.color || '',
+        note: clipboardSlot.note || '',
+        replacementTeacher: '',
+        replacementRoom: '',
+      },
+      false
+    );
+  };
+
+  // Toggle exceptional cancellation on refDateIso (NO auto-replacement!)
+  const handleToggleCancelForDate = async (slot: ScheduleSlot, dateIso: string) => {
+    if (!canModifySlot(slot) || !dateIso) return;
+    const existing = slot.cancelledDates || [];
+    const isAlready = existing.includes(dateIso);
+    const nextDates = isAlready
+      ? existing.filter((d) => d !== dateIso)
+      : [...existing, dateIso].sort();
+    await onSaveSlot(
+      {
+        id: slot.id,
+        day: slot.day,
+        startTime: slot.startTime,
+        endTime: slot.endTime,
+        subject: slot.subject,
+        className: slot.className,
+        teacherName: slot.teacherName,
+        roomName: slot.roomName,
+        // Keep course active on other dates; clear any replacement strictly
+        status: slot.status === 'cancelled' && nextDates.length > 0 ? 'normal' : slot.status,
+        weekType: slot.weekType || 'AB',
+        cancelledDates: nextDates,
+        color: slot.color || '',
+        note: slot.note || '',
+        replacementTeacher: '',
+        replacementRoom: '',
+      },
+      true
+    );
+    if (infoSlot?.id === slot.id) {
+      setInfoSlot({
+        ...slot,
+        cancelledDates: nextDates,
+        replacementTeacher: '',
+        replacementRoom: '',
+      });
+    }
+  };
+
+  // Keyboard shortcuts: Ctrl+C copy selected course, Ctrl+V paste into selected empty cell
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selectedSlot) {
+        e.preventDefault();
+        setClipboardSlot(selectedSlot);
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === 'v' &&
+        clipboardSlot &&
+        selectedEmptyCell &&
+        canEditEdt
+      ) {
+        e.preventDefault();
+        handlePaste(
+          selectedEmptyCell.day,
+          selectedEmptyCell.startTime,
+          selectedEmptyCell.endTime,
+          selectedEmptyCell.weekType
+        );
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const submitSlot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!slotModal || !slotModal.subject?.trim() || !slotModal.className?.trim()) return;
+    const isCancelledStatus = slotModal.status === 'cancelled';
+    await onSaveSlot(
+      {
+        id: slotModal.id,
+        day: (slotModal.day as SchoolDay) || 'Lundi',
+        startTime: slotModal.startTime || '08:00',
+        endTime: slotModal.endTime || '08:55',
+        subject: slotModal.subject.trim(),
+        className: slotModal.className.trim(),
+        teacherName: slotModal.teacherName?.trim() || 'À définir',
+        roomName:
+          slotModal.roomName?.trim() ||
+          autoPickRoomForTeacher(
+            slotModal.teacherName || '',
+            (slotModal.day as SchoolDay) || 'Lundi',
+            slotModal.startTime || '08:00',
+            roster,
+            schedule
+          ),
+        status: (slotModal.status as SlotStatus) || 'normal',
+        weekType: (slotModal.weekType as WeekType) || 'AB',
+        cancelledDates: slotModal.cancelledDates || [],
+        color: slotModal.color || subjectColorMap.get(slotModal.subject.trim().toLowerCase()) || '',
+        note: slotModal.note || '',
+        // Strictly NO auto-replacement when cancelled
+        replacementTeacher: isCancelledStatus ? '' : slotModal.replacementTeacher || '',
+        replacementRoom: isCancelledStatus ? '' : slotModal.replacementRoom || '',
+      },
+      slotIsEdit
+    );
+    setSlotModal(null);
+  };
+
+  const triggerPrint = () => {
+    setPrintActive(true);
+    setPrintOpen(false);
+    const existing = document.getElementById('proedt-print-page');
+    if (existing) existing.remove();
+    const style = document.createElement('style');
+    style.id = 'proedt-print-page';
+    style.textContent = `@media print { @page { size: ${printOpts.format} ${printOpts.orientation}; margin: 6mm; } }`;
+    document.head.appendChild(style);
+
+    const cleanup = () => {
+      setPrintActive(false);
+      document.getElementById('proedt-print-page')?.remove();
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    setTimeout(() => {
+      window.print();
+      setTimeout(cleanup, 1200);
+    }, 120);
+  };
+
+  const renderTitle = () => {
+    if (printOpts.title.trim()) return printOpts.title.trim();
+    if (filterMode === 'class' && filterValue) return `Emploi du temps — Classe ${filterValue}`;
+    if (filterMode === 'teacher' && filterValue)
+      return `Emploi du temps — ${formatTeacherInitials(filterValue)}`;
+    if (filterMode === 'room' && filterValue) return `Emploi du temps — ${filterValue}`;
+    return `Emploi du temps — ${est.name}`;
+  };
+
+  const renderSlotCard = (slot: ScheduleSlot, compact = false) => {
+    const cancelledOnDate = isSlotCancelledOnDate(slot, refDateIso);
+    const cancelledWholeYear =
+      slot.status === 'cancelled' && (!slot.cancelledDates || slot.cancelledDates.length === 0);
+    const isCancelled = cancelledOnDate || cancelledWholeYear;
+    const isReplaced = slot.status === 'replaced' && !isCancelled;
+    const isRoomChanged = slot.status === 'room_changed' && !isCancelled;
+
+    const accentHex =
+      slot.color ||
+      subjectColorMap.get(slot.subject.toLowerCase()) ||
+      est.accentColor ||
+      SUBJECT_COLOR_FALLBACK;
+
+    const useInitials = printActive ? printOpts.showInitials : showInitials;
+    const displayRooms = printActive ? printOpts.showRooms : showRooms;
+    const teacherDisplay = useInitials
+      ? formatTeacherInitials(slot.replacementTeacher || slot.teacherName)
+      : slot.replacementTeacher || slot.teacherName;
+    const roomDisplay = slot.replacementRoom || slot.roomName;
+    const isSelected = selectedSlot?.id === slot.id;
+
+    return (
+      <div
+        key={slot.id}
+        role="button"
+        tabIndex={0}
+        onClick={(e) => {
+          e.stopPropagation();
+          setSelectedSlot(slot);
+          setSelectedEmptyCell(null);
+          setInfoSlot(slot);
+        }}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          openEditModal(slot);
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setSelectedSlot(slot);
+          setContextMenu({
+            x: Math.min(e.clientX, window.innerWidth - 230),
+            y: Math.min(e.clientY, window.innerHeight - 280),
+            slot,
+            day: slot.day,
+            startTime: slot.startTime,
+            endTime: slot.endTime,
+            weekType: slot.weekType || 'AB',
+          });
+        }}
+        style={
+          isCancelled
+            ? undefined
+            : { borderLeftColor: accentHex, borderLeftWidth: '4px' }
+        }
+        className={`h-full w-full text-left rounded-md border transition-all cursor-pointer select-none ${
+          compact ? 'p-1 text-[10px]' : 'p-1.5 text-[11px]'
+        } ${
+          isCancelled
+            ? 'bg-red-50 dark:bg-red-950/35 border-red-300 dark:border-red-800 border-l-4 border-l-red-500'
+            : isReplaced
+              ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800'
+              : isRoomChanged
+                ? 'bg-sky-50 dark:bg-sky-950/30 border-sky-300 dark:border-sky-800'
+                : 'bg-slate-50/90 dark:bg-[#0F161E] border-slate-200 dark:border-slate-700 hover:bg-white dark:hover:bg-slate-800/80'
+        } ${isSelected ? 'ring-2 ring-[var(--accent)]' : ''}`}
+      >
+        <div className="flex items-start justify-between gap-1 leading-tight">
+          <span
+            className={`font-bold truncate ${
+              isCancelled
+                ? 'line-through text-red-900 dark:text-red-200'
+                : 'text-slate-900 dark:text-slate-100'
+            }`}
+          >
+            {slot.subject}
+          </span>
+          {(slot.weekType === 'A' || slot.weekType === 'B') && (
+            <span className="shrink-0 font-mono text-[9px] font-bold px-1 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+              {slot.weekType}
+            </span>
+          )}
+        </div>
+        <div className="text-slate-600 dark:text-slate-300 truncate leading-tight mt-0.5">
+          {filterMode !== 'class' && <span className="font-medium">{slot.className}</span>}
+          {filterMode !== 'class' && displayRooms && ' · '}
+          {displayRooms && <span className="font-mono">{roomDisplay}</span>}
+        </div>
+        <div className="text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
+          {teacherDisplay}
+        </div>
+        {isCancelled && (
+          <div className="mt-0.5 text-[9.5px] font-bold text-red-700 dark:text-red-300 truncate">
+            {cancelledWholeYear ? 'Annulé' : `Annulé le ${refDateIso}`}
+          </div>
+        )}
+        {!isCancelled && slot.cancelledDates && slot.cancelledDates.length > 0 && (
+          <div className="mt-0.5 text-[9.5px] font-medium text-amber-700 dark:text-amber-300 truncate">
+            {slot.cancelledDates.length} date{slot.cancelledDates.length > 1 ? 's' : ''} annulée
+            {slot.cancelledDates.length > 1 ? 's' : ''}
+          </div>
+        )}
+        {isReplaced && (
+          <div className="mt-0.5 text-[9.5px] font-semibold text-amber-700 dark:text-amber-300 truncate">
+            Remplacé
+          </div>
+        )}
+        {isRoomChanged && (
+          <div className="mt-0.5 text-[9.5px] font-semibold text-sky-700 dark:text-sky-300 truncate">
+            Chgt. salle
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const refDay = getSchoolDayFromIsoDate(refDateIso);
+
+  return (
+    <div className="space-y-4">
+      {/* Toolbar */}
+      <div className="bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3 no-print">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <CalendarDays className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+            <select
+              value={filterMode}
+              onChange={(e) => {
+                const next = e.target.value as FilterMode;
+                setFilterMode(next);
+                if (next === 'class') setFilterValue(classes[0]?.name || '');
+                else if (next === 'teacher') setFilterValue(teachers[0]?.name || '');
+                else if (next === 'room') setFilterValue(rooms[0]?.name || '');
+                else setFilterValue('');
+              }}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-medium"
+            >
+              <option value="class">Par classe</option>
+              <option value="teacher">Par professeur</option>
+              <option value="room">Par salle</option>
+              <option value="all">Tout afficher</option>
+            </select>
+
+            {filterMode !== 'all' && (
+              <select
+                value={filterValue}
+                onChange={(e) => setFilterValue(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-medium min-w-[140px]"
+              >
+                {filterMode === 'class' &&
+                  (classes.length ? classes : [{ name: '6ème A' }]).map((c) => (
+                    <option key={c.name} value={c.name}>
+                      {c.name}
+                    </option>
+                  ))}
+                {filterMode === 'teacher' &&
+                  teachers.map((t) => (
+                    <option key={t.id} value={t.name}>
+                      {t.name}
+                    </option>
+                  ))}
+                {filterMode === 'room' &&
+                  rooms.map((r) => (
+                    <option key={r.id} value={r.name}>
+                      {r.name}
+                    </option>
+                  ))}
+              </select>
+            )}
+
+            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden text-xs">
+              {(
+                [
+                  { id: 'AB', label: 'Annuel A+B' },
+                  { id: 'A', label: 'Sem. A' },
+                  { id: 'B', label: 'Sem. B' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setWeekMode(m.id)}
+                  className={`px-2.5 py-1.5 font-medium cursor-pointer ${
+                    weekMode === m.id
+                      ? 'bg-[var(--accent)] text-white'
+                      : 'bg-white dark:bg-[#0F161E] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+              <span>Date réf.</span>
+              <input
+                type="date"
+                value={refDateIso}
+                onChange={(e) => setRefDateIso(e.target.value)}
+                className="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
+              />
+            </label>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPrintOpts((p) => ({
+                  ...p,
+                  weekMode,
+                  showInitials,
+                  showRooms,
+                }));
+                setPrintOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Imprimer (1 page)
+            </button>
+
+            {canEditEdt && (
+              <button
+                type="button"
+                onClick={() => {
+                  const first = timeSlots[0] || { start: '08:00', end: '08:55' };
+                  openCreateModal('Lundi', first.start, first.end, weekMode === 'AB' ? 'AB' : weekMode);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Ajouter un cours
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-slate-500 dark:text-slate-400 border-t border-slate-100 dark:border-slate-800 pt-2.5">
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showInitials}
+                onChange={(e) => setShowInitials(e.target.checked)}
+              />
+              <span>Initiales profs (ex. J.-L. Martin)</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showRooms}
+                onChange={(e) => setShowRooms(e.target.checked)}
+              />
+              <span>Afficher les salles</span>
+            </label>
+            <span className="hidden md:inline">
+              Clic gauche : infos · Clic droit : actions · Double-clic : modifier / ajouter
+            </span>
+          </div>
+
+          {clipboardSlot && (
+            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs">
+              <ClipboardCopy className="w-3.5 h-3.5" />
+              <span>
+                Copié : <strong>{clipboardSlot.subject}</strong> ({clipboardSlot.className}) —
+                double-clic ou clic droit → Coller
+              </span>
+              <button
+                type="button"
+                onClick={() => setClipboardSlot(null)}
+                className="hover:text-red-600 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Printable Timetable Grid */}
+      <div
+        className={`edt-print-root bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-xl p-3 sm:p-4 overflow-x-auto ${
+          printActive && printOpts.colorMode === 'bw' ? 'edt-print-bw' : ''
+        }`}
+      >
+        {/* Print Header */}
+        <div className="print-only mb-2 pb-1.5 border-b border-slate-400 flex items-end justify-between">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">{renderTitle()}</h2>
+            <p className="text-[10px] text-slate-600">
+              {est.name} · {est.city} · Année {est.academicYear} ·{' '}
+              {activeWeekFilter === 'AB'
+                ? 'Annuel (Semaine A + B)'
+                : `Semaine ${activeWeekFilter}`}
+            </p>
+          </div>
+          <div className="text-[9.5px] text-slate-500">
+            Imprimé le {new Date().toLocaleDateString('fr-FR')}
+          </div>
+        </div>
+
+        <table className="edt-print-table w-full min-w-[780px] table-fixed border-collapse text-xs">
+          <thead>
+            <tr>
+              <th className="w-20 p-2 border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 text-center font-semibold text-slate-600 dark:text-slate-300">
+                Horaire
+              </th>
+              {SCHOOL_DAYS.map((day) => (
+                <th
+                  key={day}
+                  className={`p-2 border border-slate-200 dark:border-slate-700 text-center font-bold ${
+                    refDay === day
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                      : 'bg-slate-100 dark:bg-slate-800/80 text-slate-800 dark:text-slate-200'
+                  }`}
+                >
+                  {day}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {timeSlots.map((ts) => (
+              <tr key={ts.id}>
+                <td className="p-1.5 border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 text-center align-middle font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-400">
+                  <div className="font-bold text-slate-800 dark:text-slate-200">{ts.start}</div>
+                  <div>{ts.end}</div>
+                  {ts.label && (
+                    <div className="text-[9.5px] text-slate-400 mt-0.5">{ts.label}</div>
+                  )}
+                </td>
+
+                {SCHOOL_DAYS.map((day) => {
+                  const wedFree = isWednesdayAfternoon(day, ts.start, settings);
+                  const key = getSlotKey(day, ts.start);
+                  const slots = cellSlotsMap.get(key) || [];
+
+                  if (wedFree && slots.length === 0) {
+                    return (
+                      <td
+                        key={day}
+                        className="edt-wed-free h-[74px] p-1 border border-slate-200 dark:border-slate-700 bg-slate-200/75 dark:bg-slate-800/60 text-center align-middle select-none"
+                        onDoubleClick={() => canEditEdt && openCreateModal(day, ts.start, ts.end)}
+                      >
+                        <span className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                          Libre
+                        </span>
+                      </td>
+                    );
+                  }
+
+                  const abSplit =
+                    activeWeekFilter === 'AB' &&
+                    slots.some((s) => s.weekType === 'A' || s.weekType === 'B') &&
+                    !slots.every((s) => !s.weekType || s.weekType === 'AB');
+
+                  const isEmptySelected =
+                    selectedEmptyCell?.day === day && selectedEmptyCell?.startTime === ts.start;
+
+                  return (
+                    <td
+                      key={day}
+                      onClick={() => {
+                        setSelectedSlot(null);
+                        setSelectedEmptyCell({
+                          day,
+                          startTime: ts.start,
+                          endTime: ts.end,
+                          weekType: activeWeekFilter === 'AB' ? 'AB' : activeWeekFilter,
+                        });
+                      }}
+                      onDoubleClick={() => {
+                        if (canEditEdt) {
+                          openCreateModal(
+                            day,
+                            ts.start,
+                            ts.end,
+                            activeWeekFilter === 'AB' ? 'AB' : activeWeekFilter
+                          );
+                        }
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setSelectedEmptyCell({
+                          day,
+                          startTime: ts.start,
+                          endTime: ts.end,
+                          weekType: activeWeekFilter === 'AB' ? 'AB' : activeWeekFilter,
+                        });
+                        setContextMenu({
+                          x: Math.min(e.clientX, window.innerWidth - 230),
+                          y: Math.min(e.clientY, window.innerHeight - 240),
+                          day,
+                          startTime: ts.start,
+                          endTime: ts.end,
+                          weekType: activeWeekFilter === 'AB' ? 'AB' : activeWeekFilter,
+                        });
+                      }}
+                      className={`h-[74px] p-1 border border-slate-200 dark:border-slate-700 align-top transition-colors ${
+                        wedFree
+                          ? 'bg-slate-200/50 dark:bg-slate-800/40'
+                          : 'bg-white dark:bg-[#131B24]'
+                      } ${isEmptySelected ? 'ring-2 ring-inset ring-[var(--accent)]/50' : ''}`}
+                    >
+                      {slots.length === 0 ? (
+                        <div className="h-full w-full min-h-[60px] flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity no-print">
+                          {canEditEdt && (
+                            <span className="text-[10px] text-slate-400">+ double-clic</span>
+                          )}
+                        </div>
+                      ) : abSplit ? (
+                        <div className="grid grid-cols-2 gap-1 h-full min-h-[62px]">
+                          <div className="h-full">
+                            {slots
+                              .filter((s) => !s.weekType || s.weekType === 'AB' || s.weekType === 'A')
+                              .map((s) => renderSlotCard(s, true))}
+                            {slots.filter((s) => s.weekType === 'A' || s.weekType === 'AB' || !s.weekType).length === 0 && (
+                              <div className="h-full rounded border border-dashed border-slate-200 dark:border-slate-700 flex items-center justify-center text-[9px] text-slate-400">
+                                Sem. A
+                              </div>
+                            )}
+                          </div>
+                          <div className="h-full">
+                            {slots
+                              .filter((s) => !s.weekType || s.weekType === 'AB' || s.weekType === 'B')
+                              .map((s) => renderSlotCard(s, true))}
+                            {slots.filter((s) => s.weekType === 'B' || s.weekType === 'AB' || !s.weekType).length === 0 && (
+                              <div className="h-full rounded border border-dashed border-slate-200 dark:border-slate-700 flex items-center justify-center text-[9px] text-slate-400">
+                                Sem. B
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-1 h-full min-h-[62px]">
+                          {slots.map((s) => renderSlotCard(s, slots.length > 1))}
+                        </div>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        {/* Legend (visible on screen & optional on print) */}
+        {(!printActive || printOpts.showLegend) && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-4 text-[10.5px] text-slate-500 dark:text-slate-400">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded bg-slate-100 border-l-4 border-[var(--accent)]" />
+              Cours maintenu
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded bg-red-100 border-l-4 border-red-500" />
+              Cours annulé (date exceptionnelle)
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded bg-amber-100 border border-amber-300" />
+              Remplacé
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded bg-slate-200 border border-slate-300" />
+              Mercredi après-midi libre
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="font-mono text-[9.5px] font-bold px-1 rounded bg-slate-200 text-slate-700">
+                A / B
+              </span>
+              Demi-case semaine A / B en mode annuel
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Right-Click Context Menu */}
+      {contextMenu && (
+        <div
+          ref={menuRef}
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          className="fixed z-50 w-56 rounded-xl bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-700 shadow-2xl py-1.5 text-xs no-print"
+        >
+          {contextMenu.slot ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setInfoSlot(contextMenu.slot!);
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <Info className="w-3.5 h-3.5" /> Voir les informations
+              </button>
+              {canModifySlot(contextMenu.slot) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openEditModal(contextMenu.slot!);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" /> Modifier ce cours
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClipboardSlot(contextMenu.slot!);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <ClipboardCopy className="w-3.5 h-3.5" /> Copier (Ctrl+C)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await handleDuplicate(contextMenu.slot!);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" /> Dupliquer sur le créneau suivant
+                  </button>
+                  <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await handleToggleCancelForDate(contextMenu.slot!, refDateIso);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/30 cursor-pointer"
+                  >
+                    {isSlotCancelledOnDate(contextMenu.slot, refDateIso) ? (
+                      <>
+                        <RotateCcw className="w-3.5 h-3.5" /> Rétablir le {refDateIso}
+                      </>
+                    ) : (
+                      <>
+                        <Ban className="w-3.5 h-3.5" /> Annuler le {refDateIso}
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onDeleteSlot(contextMenu.slot!.id);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Supprimer définitivement
+                  </button>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              {canEditEdt ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openCreateModal(
+                        contextMenu.day,
+                        contextMenu.startTime,
+                        contextMenu.endTime,
+                        contextMenu.weekType
+                      );
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Ajouter un cours ici
+                  </button>
+                  {clipboardSlot && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await handlePaste(
+                          contextMenu.day,
+                          contextMenu.startTime,
+                          contextMenu.endTime,
+                          contextMenu.weekType
+                        );
+                        setContextMenu(null);
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <ClipboardPaste className="w-3.5 h-3.5" /> Coller « {clipboardSlot.subject} »
+                    </button>
+                  )}
+                </>
+              ) : (
+                <div className="px-3 py-2 text-slate-400">Lecture seule ({activeRole})</div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Left-click Info Modal */}
+      {infoSlot && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4 no-print"
+          onClick={() => setInfoSlot(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-6 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-xs font-mono text-slate-500">
+                  {infoSlot.day} · {infoSlot.startTime}–{infoSlot.endTime} · Semaine{' '}
+                  {infoSlot.weekType || 'AB'}
+                </div>
+                <h2 className="font-display text-xl font-bold mt-0.5">{infoSlot.subject}</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInfoSlot(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <dl className="grid grid-cols-2 gap-3 text-xs border-y border-slate-100 dark:border-slate-800 py-3">
+              <div>
+                <dt className="text-slate-400">Classe</dt>
+                <dd className="font-semibold text-slate-900 dark:text-slate-100">
+                  {infoSlot.className}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-400">Salle</dt>
+                <dd className="font-semibold font-mono text-slate-900 dark:text-slate-100">
+                  {infoSlot.replacementRoom || infoSlot.roomName}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-400">Professeur</dt>
+                <dd className="font-semibold text-slate-900 dark:text-slate-100">
+                  {infoSlot.replacementTeacher || infoSlot.teacherName} (
+                  {formatTeacherInitials(infoSlot.replacementTeacher || infoSlot.teacherName)})
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-400">Statut général</dt>
+                <dd className="font-semibold">{STATUS_LABELS[infoSlot.status]}</dd>
+              </div>
+            </dl>
+
+            {infoSlot.cancelledDates && infoSlot.cancelledDates.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-xs font-semibold text-red-700 dark:text-red-300">
+                  Dates annulées exceptionnellement (sans remplacement automatique)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {infoSlot.cancelledDates.map((d) => (
+                    <span
+                      key={d}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-[11px] font-mono text-red-800 dark:text-red-200"
+                    >
+                      {d}
+                      {canModifySlot(infoSlot) && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleCancelForDate(infoSlot, d)}
+                          className="hover:text-red-600 cursor-pointer"
+                          aria-label={`Rétablir ${d}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {infoSlot.note && (
+              <div className="text-xs bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 rounded-lg p-3">
+                <span className="font-semibold">Note : </span>
+                {infoSlot.note}
+              </div>
+            )}
+
+            {canModifySlot(infoSlot) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleCancelForDate(infoSlot, refDateIso)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 text-xs font-medium cursor-pointer"
+                  >
+                    {isSlotCancelledOnDate(infoSlot, refDateIso) ? (
+                      <>
+                        <RotateCcw className="w-3.5 h-3.5" /> Rétablir le {refDateIso}
+                      </>
+                    ) : (
+                      <>
+                        <Ban className="w-3.5 h-3.5" /> Annuler le {refDateIso}
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClipboardSlot(infoSlot);
+                      setInfoSlot(null);
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+                  >
+                    <ClipboardCopy className="w-3.5 h-3.5" /> Copier
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = infoSlot;
+                    setInfoSlot(null);
+                    openEditModal(target);
+                  }}
+                  className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" /> Modifier
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Slot Create / Edit Modal */}
+      {slotModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4 no-print"
+          onClick={() => setSlotModal(null)}
+        >
+          <form
+            onSubmit={submitSlot}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xl max-h-[92vh] overflow-y-auto bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold">
+                {slotIsEdit ? 'Modifier le cours' : 'Ajouter un cours'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSlotModal(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Jour</label>
+                <select
+                  value={slotModal.day || 'Lundi'}
+                  onChange={(e) => setSlotModal({ ...slotModal, day: e.target.value as SchoolDay })}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                >
+                  {SCHOOL_DAYS.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Début</label>
+                <input
+                  value={slotModal.startTime || ''}
+                  onChange={(e) => setSlotModal({ ...slotModal, startTime: e.target.value })}
+                  list="proedt-starts"
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
+                />
+                <datalist id="proedt-starts">
+                  {timeSlots.map((ts) => (
+                    <option key={ts.id} value={ts.start} />
+                  ))}
+                </datalist>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Fin</label>
+                <input
+                  value={slotModal.endTime || ''}
+                  onChange={(e) => setSlotModal({ ...slotModal, endTime: e.target.value })}
+                  list="proedt-ends"
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
+                />
+                <datalist id="proedt-ends">
+                  {timeSlots.map((ts) => (
+                    <option key={ts.id} value={ts.end} />
+                  ))}
+                </datalist>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Semaine</label>
+                <select
+                  value={slotModal.weekType || 'AB'}
+                  onChange={(e) =>
+                    setSlotModal({ ...slotModal, weekType: e.target.value as WeekType })
+                  }
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                >
+                  <option value="AB">Toutes (A+B)</option>
+                  <option value="A">Semaine A</option>
+                  <option value="B">Semaine B</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Matière *</label>
+                <input
+                  required
+                  list="proedt-subjects"
+                  value={slotModal.subject || ''}
+                  onChange={(e) => {
+                    const subj = e.target.value;
+                    const c = subjectColorMap.get(subj.toLowerCase());
+                    setSlotModal({
+                      ...slotModal,
+                      subject: subj,
+                      color: c || slotModal.color || '',
+                    });
+                  }}
+                  placeholder="Mathématiques"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                />
+                <datalist id="proedt-subjects">
+                  {subjects.map((s) => (
+                    <option key={s.id} value={s.name} />
+                  ))}
+                </datalist>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Classe *</label>
+                <input
+                  required
+                  list="proedt-classes"
+                  value={slotModal.className || ''}
+                  onChange={(e) => setSlotModal({ ...slotModal, className: e.target.value })}
+                  placeholder="6ème A"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                />
+                <datalist id="proedt-classes">
+                  {classes.map((c) => (
+                    <option key={c.id} value={c.name} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium mb-1">
+                  Professeur (attribue sa salle auto.)
+                </label>
+                <input
+                  list="proedt-teachers"
+                  value={slotModal.teacherName || ''}
+                  onChange={(e) => {
+                    const tName = e.target.value;
+                    const autoRoom = autoPickRoomForTeacher(
+                      tName,
+                      (slotModal.day as SchoolDay) || 'Lundi',
+                      slotModal.startTime || '08:00',
+                      roster,
+                      schedule
+                    );
+                    setSlotModal({ ...slotModal, teacherName: tName, roomName: autoRoom });
+                  }}
+                  placeholder="Jean-Luc Martin"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                />
+                <datalist id="proedt-teachers">
+                  {teachers.map((t) => (
+                    <option key={t.id} value={t.name} />
+                  ))}
+                </datalist>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium mb-1">
+                  Salle (modifiable manuellement)
+                </label>
+                <input
+                  list="proedt-rooms"
+                  value={slotModal.roomName || ''}
+                  onChange={(e) => setSlotModal({ ...slotModal, roomName: e.target.value })}
+                  placeholder="Salle 101"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                />
+                <datalist id="proedt-rooms">
+                  {rooms.map((r) => (
+                    <option key={r.id} value={r.name} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Statut</label>
+                <select
+                  value={slotModal.status || 'normal'}
+                  onChange={(e) => {
+                    const nextStatus = e.target.value as SlotStatus;
+                    setSlotModal({
+                      ...slotModal,
+                      status: nextStatus,
+                      // Cancellation never triggers automatic replacement
+                      replacementTeacher:
+                        nextStatus === 'cancelled' ? '' : slotModal.replacementTeacher,
+                      replacementRoom: nextStatus === 'cancelled' ? '' : slotModal.replacementRoom,
+                    });
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                >
+                  <option value="normal">Maintenu</option>
+                  <option value="cancelled">Annulé (sans remplacement)</option>
+                  <option value="replaced">Remplacé (manuel)</option>
+                  <option value="room_changed">Salle modifiée</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Couleur de la case</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={slotModal.color || est.accentColor || SUBJECT_COLOR_FALLBACK}
+                    onChange={(e) => setSlotModal({ ...slotModal, color: e.target.value })}
+                    className="h-9 w-12 rounded border border-slate-300 dark:border-slate-700 cursor-pointer"
+                  />
+                  <input
+                    value={slotModal.note || ''}
+                    onChange={(e) => setSlotModal({ ...slotModal, note: e.target.value })}
+                    placeholder="Observation / motif"
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {slotModal.status === 'replaced' && (
+              <div className="grid grid-cols-2 gap-3 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
+                <input
+                  value={slotModal.replacementTeacher || ''}
+                  onChange={(e) =>
+                    setSlotModal({ ...slotModal, replacementTeacher: e.target.value })
+                  }
+                  placeholder="Professeur remplaçant"
+                  className="px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-[#0F161E] text-xs"
+                />
+                <input
+                  value={slotModal.replacementRoom || ''}
+                  onChange={(e) => setSlotModal({ ...slotModal, replacementRoom: e.target.value })}
+                  placeholder="Salle de remplacement"
+                  className="px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-[#0F161E] text-xs"
+                />
+              </div>
+            )}
+
+            {/* Exceptional date cancellations */}
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                Annulations exceptionnelles (dates précises — pas toute l’année)
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="date"
+                  value={cancelDateInput}
+                  onChange={(e) => setCancelDateInput(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!cancelDateInput) return;
+                    const curr = slotModal.cancelledDates || [];
+                    if (!curr.includes(cancelDateInput)) {
+                      setSlotModal({
+                        ...slotModal,
+                        cancelledDates: [...curr, cancelDateInput].sort(),
+                        replacementTeacher: '',
+                        replacementRoom: '',
+                      });
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-medium cursor-pointer"
+                >
+                  Ajouter cette date
+                </button>
+              </div>
+              {(slotModal.cancelledDates || []).length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {(slotModal.cancelledDates || []).map((d) => (
+                    <span
+                      key={d}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-100 dark:bg-red-950/50 text-[11px] font-mono text-red-800 dark:text-red-200"
+                    >
+                      {d}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSlotModal({
+                            ...slotModal,
+                            cancelledDates: (slotModal.cancelledDates || []).filter((x) => x !== d),
+                          })
+                        }
+                        className="cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between pt-2">
+              {slotIsEdit && slotModal.id ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await onDeleteSlot(slotModal.id!);
+                    setSlotModal(null);
+                  }}
+                  className="text-xs font-medium text-red-600 hover:underline cursor-pointer"
+                >
+                  Supprimer le cours
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSlotModal(null)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Enregistrer
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* 1-Page Print Modal */}
+      {printOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4 no-print"
+          onClick={() => setPrintOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold">Imprimer l’emploi du temps (1 page)</h2>
+              <button
+                type="button"
+                onClick={() => setPrintOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium mb-1">Titre personnalisé (optionnel)</label>
+              <input
+                value={printOpts.title}
+                onChange={(e) => setPrintOpts({ ...printOpts, title: e.target.value })}
+                placeholder={renderTitle()}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Orientation</label>
+                <select
+                  value={printOpts.orientation}
+                  onChange={(e) =>
+                    setPrintOpts({
+                      ...printOpts,
+                      orientation: e.target.value as 'landscape' | 'portrait',
+                    })
+                  }
+                  className="w-full px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                >
+                  <option value="landscape">Paysage</option>
+                  <option value="portrait">Portrait</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Format</label>
+                <select
+                  value={printOpts.format}
+                  onChange={(e) =>
+                    setPrintOpts({ ...printOpts, format: e.target.value as 'A4' | 'A3' })
+                  }
+                  className="w-full px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                >
+                  <option value="A4">A4</option>
+                  <option value="A3">A3</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Mode</label>
+                <select
+                  value={printOpts.weekMode}
+                  onChange={(e) =>
+                    setPrintOpts({ ...printOpts, weekMode: e.target.value as 'AB' | 'A' | 'B' })
+                  }
+                  className="w-full px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                >
+                  <option value="AB">Annuel A+B</option>
+                  <option value="A">Semaine A</option>
+                  <option value="B">Semaine B</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={printOpts.showRooms}
+                  onChange={(e) => setPrintOpts({ ...printOpts, showRooms: e.target.checked })}
+                />
+                <span>Afficher les salles</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={printOpts.showInitials}
+                  onChange={(e) => setPrintOpts({ ...printOpts, showInitials: e.target.checked })}
+                />
+                <span>Initiales des professeurs</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={printOpts.showLegend}
+                  onChange={(e) => setPrintOpts({ ...printOpts, showLegend: e.target.checked })}
+                />
+                <span>Inclure la légende</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={printOpts.colorMode === 'bw'}
+                  onChange={(e) =>
+                    setPrintOpts({
+                      ...printOpts,
+                      colorMode: e.target.checked ? 'bw' : 'color',
+                    })
+                  }
+                />
+                <span>Noir &amp; blanc (impression économique)</span>
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPrintOpen(false)}
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={triggerPrint}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5" />
+                Lancer l’impression
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

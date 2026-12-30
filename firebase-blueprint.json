@@ -63,6 +63,10 @@
         "email": { "type": "string", "maxLength": 200 },
         "capacity": { "type": "number" },
         "average": { "type": "number" },
+        "birthDate": { "type": "string", "maxLength": 20 },
+        "defaultRoom": { "type": "string", "maxLength": 60 },
+        "studentBookable": { "type": "boolean" },
+        "subjectColor": { "type": "string", "maxLength": 20 },
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -83,6 +87,9 @@
         "teacherName": { "type": "string", "maxLength": 120 },
         "roomName": { "type": "string", "maxLength": 60 },
         "status": { "type": "string", "enum": ["normal", "cancelled", "replaced", "room_changed"] },
+        "weekType": { "type": "string", "enum": ["AB", "A", "B"] },
+        "cancelledDates": { "type": "array", "maxItems": 80 },
+        "color": { "type": "string", "maxLength": 20 },
         "note": { "type": "string", "maxLength": 300 },
         "replacementTeacher": { "type": "string", "maxLength": 120 },
         "replacementRoom": { "type": "string", "maxLength": 60 },
@@ -105,6 +112,8 @@
         "date": { "type": "string", "maxLength": 20 },
         "coefficient": { "type": "number" },
         "maxScore": { "type": "number" },
+        "isOptional": { "type": "boolean" },
+        "comment": { "type": "string", "maxLength": 1000 },
         "average": { "type": "number" },
         "gradesCount": { "type": "number" },
         "scores": { "type": "array" },
@@ -123,9 +132,16 @@
         "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "className": { "type": "string", "maxLength": 60 },
         "type": { "type": "string", "enum": ["absence", "retard", "incident"] },
+        "status": { "type": "string", "enum": ["present", "absence", "retard", "retenue", "exclusion", "incident"] },
         "date": { "type": "string", "maxLength": 20 },
+        "sessionDateIso": { "type": "string", "maxLength": 20 },
         "slot": { "type": "string", "maxLength": 20 },
         "reason": { "type": "string", "maxLength": 300 },
+        "observation": { "type": "string", "maxLength": 500 },
+        "minutesLate": { "type": "number" },
+        "flags": { "type": "array", "maxItems": 12 },
+        "teacherName": { "type": "string", "maxLength": 120 },
+        "subject": { "type": "string", "maxLength": 100 },
         "justified": { "type": "boolean" },
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -164,11 +180,24 @@
         "authorName": { "type": "string", "maxLength": 120 },
         "target": { "type": "string", "maxLength": 120 },
         "dateLabel": { "type": "string", "maxLength": 60 },
+        "metaJson": { "type": "string", "maxLength": 20000 },
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["estId", "kind", "title", "body", "authorName", "ownerId", "createdAt", "updatedAt"]
+    },
+    "EstablishmentSettings": {
+      "title": "EstablishmentSettings",
+      "description": "Isolated per-establishment settings (time slots, A/B week, Wed afternoon free, roll-call rule, RBAC permissions, student-bookable rooms, branding, modules).",
+      "type": "object",
+      "properties": {
+        "estId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "settingsJson": { "type": "string", "maxLength": 30000 },
+        "updatedBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["estId", "settingsJson", "updatedBy", "updatedAt"]
     },
     "StickyNote": {
       "title": "StickyNote",
@@ -314,6 +343,10 @@
     "/establishments/{estId}/notes/{noteId}": {
       "schema": { "$ref": "#/entities/StickyNote" },
       "description": "Personal Pense-bête notes."
+    },
+    "/establishments/{estId}/settings/{docId}": {
+      "schema": { "$ref": "#/entities/EstablishmentSettings" },
+      "description": "Per-establishment settings document (isolated per school base)."
     },
     "/docs/{docId}": {
       "schema": { "$ref": "#/entities/PublicDoc" },

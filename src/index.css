@@ -58,6 +58,38 @@ html {
 
 @media print {
   @page {
-    margin: 12mm;
+    margin: 8mm;
+  }
+  .edt-print-root {
+    width: 100% !important;
+    max-width: 100% !important;
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+  .edt-print-table {
+    width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+    font-size: 9.5px !important;
+  }
+  .edt-print-table th,
+  .edt-print-table td {
+    border: 1px solid #94a3b8 !important;
+    padding: 3px !important;
+    vertical-align: top !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .edt-print-bw * {
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    border-color: #475569 !important;
+  }
+  .edt-print-bw .edt-wed-free {
+    background-color: #e5e7eb !important;
   }
 }

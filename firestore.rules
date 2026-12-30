@@ -80,6 +80,18 @@ service cloud.firestore {
       return !(key in data) || (data[key] is number);
     }
 
+    function isValidOptionalBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    function isValidOptionalStringList(data, key, maxLen) {
+      return !(key in data) || (
+        data[key] is list
+        && data[key].size() <= maxLen
+        && (data[key].size() == 0 || data[key][0] is string)
+      );
+    }
+
     // ------------------------------------------------------------------
     // Entity Validation Blueprints
     // ------------------------------------------------------------------
@@ -144,7 +156,8 @@ service cloud.firestore {
       return data.keys().hasAll(['estId', 'kind', 'name', 'ownerId', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'estId', 'kind', 'name', 'code', 'className', 'detail',
-          'email', 'capacity', 'average', 'ownerId', 'createdAt', 'updatedAt'
+          'email', 'capacity', 'average', 'birthDate', 'defaultRoom',
+          'studentBookable', 'subjectColor', 'ownerId', 'createdAt', 'updatedAt'
         ])
         && data.estId == estId
         && data.kind in ['class', 'group', 'subject', 'room', 'teacher', 'staff', 'student', 'material']
@@ -155,6 +168,10 @@ service cloud.firestore {
         && isValidOptionalString(data, 'email', 200)
         && isValidOptionalNumber(data, 'capacity')
         && isValidOptionalNumber(data, 'average')
+        && isValidOptionalString(data, 'birthDate', 20)
+        && isValidOptionalString(data, 'defaultRoom', 60)
+        && isValidOptionalBool(data, 'studentBookable')
+        && isValidOptionalString(data, 'subjectColor', 20)
         && isValidId(data.ownerId)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -169,6 +186,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'estId', 'day', 'startTime', 'endTime', 'subject',
           'className', 'teacherName', 'roomName', 'status',
+          'weekType', 'cancelledDates', 'color',
           'note', 'replacementTeacher', 'replacementRoom',
           'ownerId', 'createdAt', 'updatedAt'
         ])
@@ -181,6 +199,9 @@ service cloud.firestore {
         && data.teacherName is string && data.teacherName.size() <= 120
         && data.roomName is string && data.roomName.size() <= 60
         && data.status in ['normal', 'cancelled', 'replaced', 'room_changed']
+        && (!( 'weekType' in data ) || data.weekType in ['AB', 'A', 'B'])
+        && isValidOptionalStringList(data, 'cancelledDates', 80)
+        && isValidOptionalString(data, 'color', 20)
         && isValidOptionalString(data, 'note', 300)
         && isValidOptionalString(data, 'replacementTeacher', 120)
         && isValidOptionalString(data, 'replacementRoom', 60)
@@ -196,7 +217,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'estId', 'title', 'subject', 'className', 'period',
-          'date', 'coefficient', 'maxScore', 'average', 'gradesCount', 'scores',
+          'date', 'coefficient', 'maxScore', 'isOptional', 'comment',
+          'average', 'gradesCount', 'scores',
           'ownerId', 'createdAt', 'updatedAt'
         ])
         && data.estId == estId
@@ -207,6 +229,8 @@ service cloud.firestore {
         && data.date is string && data.date.size() <= 20
         && data.coefficient is number && data.coefficient >= 0.5 && data.coefficient <= 20
         && data.maxScore is number && data.maxScore >= 1 && data.maxScore <= 100
+        && isValidOptionalBool(data, 'isOptional')
+        && isValidOptionalString(data, 'comment', 1000)
         && isValidOptionalNumber(data, 'average')
         && isValidOptionalNumber(data, 'gradesCount')
         && (!( 'scores' in data ) || (
@@ -225,16 +249,24 @@ service cloud.firestore {
           'slot', 'justified', 'ownerId', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'estId', 'studentName', 'className', 'type', 'date',
-          'slot', 'reason', 'justified', 'ownerId', 'createdAt', 'updatedAt'
+          'estId', 'studentName', 'className', 'type', 'status', 'date',
+          'sessionDateIso', 'slot', 'reason', 'observation', 'minutesLate',
+          'flags', 'teacherName', 'subject', 'justified', 'ownerId', 'createdAt', 'updatedAt'
         ])
         && data.estId == estId
         && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
         && data.className is string && data.className.size() <= 60
         && data.type in ['absence', 'retard', 'incident']
+        && (!( 'status' in data ) || data.status in ['present', 'absence', 'retard', 'retenue', 'exclusion', 'incident'])
         && data.date is string && data.date.size() <= 20
+        && isValidOptionalString(data, 'sessionDateIso', 20)
         && data.slot is string && data.slot.size() <= 20
         && isValidOptionalString(data, 'reason', 300)
+        && isValidOptionalString(data, 'observation', 500)
+        && isValidOptionalNumber(data, 'minutesLate')
+        && isValidOptionalStringList(data, 'flags', 12)
+        && isValidOptionalString(data, 'teacherName', 120)
+        && isValidOptionalString(data, 'subject', 100)
         && data.justified is bool
         && isValidId(data.ownerId)
         && data.createdAt is timestamp
@@ -270,7 +302,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'estId', 'kind', 'title', 'body', 'authorName',
-          'target', 'dateLabel', 'ownerId', 'createdAt', 'updatedAt'
+          'target', 'dateLabel', 'metaJson', 'ownerId', 'createdAt', 'updatedAt'
         ])
         && data.estId == estId
         && data.kind in ['message', 'news', 'poll', 'canteen', 'activity', 'reservation']
@@ -279,8 +311,18 @@ service cloud.firestore {
         && data.authorName is string && data.authorName.size() <= 120
         && isValidOptionalString(data, 'target', 120)
         && isValidOptionalString(data, 'dateLabel', 60)
+        && isValidOptionalString(data, 'metaJson', 20000)
         && isValidId(data.ownerId)
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEstSettings(data, estId) {
+      return data.keys().hasAll(['estId', 'settingsJson', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['estId', 'settingsJson', 'updatedBy', 'updatedAt'])
+        && data.estId == estId
+        && data.settingsJson is string && data.settingsJson.size() <= 30000
+        && data.updatedBy == request.auth.uid
         && data.updatedAt is timestamp;
     }
 
@@ -491,7 +533,8 @@ service cloud.firestore {
               canManageEst(estId)
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'kind', 'name', 'code', 'className', 'detail',
-                'email', 'capacity', 'average', 'updatedAt'
+                'email', 'capacity', 'average', 'birthDate', 'defaultRoom',
+                'studentBookable', 'subjectColor', 'updatedAt'
               ])
             )
           );
@@ -522,8 +565,8 @@ service cloud.firestore {
               canManageEst(estId)
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'day', 'startTime', 'endTime', 'subject', 'className',
-                'teacherName', 'roomName', 'status', 'note',
-                'replacementTeacher', 'replacementRoom', 'updatedAt'
+                'teacherName', 'roomName', 'status', 'weekType', 'cancelledDates',
+                'color', 'note', 'replacementTeacher', 'replacementRoom', 'updatedAt'
               ])
             )
           );
@@ -554,7 +597,8 @@ service cloud.firestore {
               canManageEst(estId)
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'title', 'subject', 'className', 'period', 'date',
-                'coefficient', 'maxScore', 'average', 'gradesCount', 'scores', 'updatedAt'
+                'coefficient', 'maxScore', 'isOptional', 'comment',
+                'average', 'gradesCount', 'scores', 'updatedAt'
               ])
             )
           );
@@ -584,8 +628,9 @@ service cloud.firestore {
             || (
               canManageEst(estId)
               && incoming().diff(existing()).affectedKeys().hasOnly([
-                'studentName', 'className', 'type', 'date', 'slot',
-                'reason', 'justified', 'updatedAt'
+                'studentName', 'className', 'type', 'status', 'date', 'sessionDateIso',
+                'slot', 'reason', 'observation', 'minutesLate', 'flags',
+                'teacherName', 'subject', 'justified', 'updatedAt'
               ])
             )
           );
@@ -647,7 +692,7 @@ service cloud.firestore {
               canManageEst(estId)
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'kind', 'title', 'body', 'authorName',
-                'target', 'dateLabel', 'updatedAt'
+                'target', 'dateLabel', 'metaJson', 'updatedAt'
               ])
             )
           );
@@ -678,6 +723,18 @@ service cloud.firestore {
           ]);
         allow delete: if isValidId(estId) && isValidId(noteId)
           && isSignedIn() && existing().ownerId == request.auth.uid;
+      }
+
+      // Subcollection: Per-establishment Settings (isolated per school base)
+      match /settings/{docId} {
+        allow get: if isValidId(estId) && isValidId(docId) && canManageEst(estId);
+        allow list: if canManageEst(estId);
+        allow create, update: if isValidId(estId) && isValidId(docId)
+          && isVerified()
+          && isValidEstSettings(incoming(), estId)
+          && incoming().updatedAt == request.time
+          && canManageEst(estId);
+        allow delete: if isValidId(estId) && isValidId(docId) && canManageEst(estId);
       }
     }
 

@@ -34,7 +34,6 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import { SITE_CREATOR_NAME } from '../lib/firebase';
 import { BrandImage } from '../components/PublicLayout';
 import { PrintMenu } from '../components/PrintMenu';
 import { StickyNotesWidget } from '../components/portal/StickyNotesWidget';
@@ -52,10 +51,12 @@ import {
 import {
   fetchEstablishmentBundle,
   fetchEstablishmentById,
+  fetchEstablishmentSettings,
   generateSafeDocId,
   removeSubDoc,
   saveAttendance,
   saveCommItem,
+  saveEstablishmentSettings,
   saveEvaluation,
   saveHomework,
   saveRosterItem,
@@ -64,11 +65,16 @@ import {
   updateEstablishment,
 } from '../services/firestoreService';
 import {
+  DEFAULT_ESTABLISHMENT_SETTINGS,
+  mergeEstablishmentSettings,
+} from '../lib/portalUtils';
+import {
   USER_ROLE_LABELS,
   type AttendanceRecord,
   type CommItem,
-  type CommKind,
+  type CommMeta,
   type Establishment,
+  type EstablishmentSettings,
   type Evaluation,
   type HomeworkEntry,
   type RosterItem,
@@ -143,13 +149,50 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
   const [homework, setHomework] = useState<HomeworkEntry[]>([]);
   const [comms, setComms] = useState<CommItem[]>([]);
   const [notes, setNotes] = useState<StickyNote[]>([]);
+  const [settings, setSettings] = useState<EstablishmentSettings>(DEFAULT_ESTABLISHMENT_SETTINGS);
 
   const isOwnerOrAdmin = Boolean(
     est && user && user.emailVerified && (isSuperAdmin || est.ownerId === user.uid)
   );
-  const canEdit = Boolean(
-    isOwnerOrAdmin && (activeRole === 'admin' || activeRole === 'prof' || activeRole === 'vs')
-  );
+  const perms = useMemo(() => {
+    const writeBase = isOwnerOrAdmin && liveSynced;
+    const isAdmin = activeRole === 'admin';
+    const isProf = activeRole === 'prof';
+    const isVS = activeRole === 'vs';
+    const isStaff = activeRole === 'personnel';
+    const isEleve = activeRole === 'eleve';
+    return {
+      canEditAdmin: writeBase && isAdmin,
+      canEditEdt:
+        writeBase &&
+        (isAdmin ||
+          (isStaff && settings.staffPermissions.editEdt) ||
+          (isProf && settings.profPermissions.editOwnEdt)),
+      canEditOwnEdtOnly: !isAdmin && isProf && settings.profPermissions.editOwnEdt,
+      canManageRoster:
+        writeBase && (isAdmin || (isStaff && settings.staffPermissions.manageRoster)),
+      canManageGrades:
+        writeBase &&
+        (isAdmin || isProf || (isStaff && settings.staffPermissions.manageGrades)),
+      canManageAttendance:
+        writeBase &&
+        (isAdmin || isProf || isVS || (isStaff && settings.staffPermissions.manageAttendance)),
+      canManageHomework: writeBase && (isAdmin || isProf),
+      canManageReservations:
+        writeBase &&
+        (isAdmin ||
+          isVS ||
+          (isProf && settings.profPermissions.manageReservations) ||
+          (isStaff && settings.staffPermissions.manageReservations) ||
+          (isEleve && settings.modulesEnabled.reservations)),
+      canPublishComms:
+        writeBase &&
+        (isAdmin ||
+          isVS ||
+          (isProf && settings.profPermissions.publishComms) ||
+          (isStaff && settings.staffPermissions.publishComms)),
+    };
+  }, [isOwnerOrAdmin, liveSynced, activeRole, settings]);
 
   // Close notification popover on outside click
   useEffect(() => {
@@ -196,7 +239,10 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
 
       if (canReadLive) {
         try {
-          const bundle = await fetchEstablishmentBundle(found.id);
+          const [bundle, remoteSettings] = await Promise.all([
+            fetchEstablishmentBundle(found.id),
+            fetchEstablishmentSettings(found.id),
+          ]);
           if (!active) return;
           setRoster(bundle.roster);
           setSchedule(bundle.schedule);
@@ -209,6 +255,28 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
               ? bundle.notes.sort((a, b) => a.order - b.order)
               : buildDefaultNotes(found.id, user!.uid)
           );
+          if (remoteSettings) {
+            setSettings(remoteSettings);
+            try {
+              localStorage.setItem(
+                `proedt_settings_${found.slug}`,
+                JSON.stringify(remoteSettings)
+              );
+            } catch {
+              // ignore
+            }
+          } else {
+            try {
+              const rawS = localStorage.getItem(`proedt_settings_${found.slug}`);
+              setSettings(
+                rawS
+                  ? mergeEstablishmentSettings(JSON.parse(rawS) as Partial<EstablishmentSettings>)
+                  : DEFAULT_ESTABLISHMENT_SETTINGS
+              );
+            } catch {
+              setSettings(DEFAULT_ESTABLISHMENT_SETTINGS);
+            }
+          }
           setLiveSynced(true);
           setLoading(false);
           return;
@@ -223,6 +291,17 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
       setEvaluations([]);
       setAttendance([]);
       setHomework([]);
+
+      try {
+        const rawS = localStorage.getItem(`proedt_settings_${found.slug}`);
+        setSettings(
+          rawS
+            ? mergeEstablishmentSettings(JSON.parse(rawS) as Partial<EstablishmentSettings>)
+            : DEFAULT_ESTABLISHMENT_SETTINGS
+        );
+      } catch {
+        setSettings(DEFAULT_ESTABLISHMENT_SETTINGS);
+      }
 
       // Restore local sticky notes when previewing
       try {
@@ -378,18 +457,27 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
   };
 
   // Portal CRUD handlers
-  const handleAddRoster = async (item: Omit<RosterItem, 'id' | 'estId' | 'ownerId'>) => {
+  const handleSaveRoster = async (
+    item: Omit<RosterItem, 'id' | 'estId' | 'ownerId'> & { id?: string },
+    isUpdate: boolean
+  ) => {
     if (!est || !user) return;
     try {
-      const saved = await saveRosterItem(est.id, {
-        ...item,
-        estId: est.id,
-        ownerId: user.uid,
-      });
-      setRoster((prev) => [...prev, saved]);
-      pushToast(`${saved.name} ajouté.`, 'success');
+      const saved = await saveRosterItem(
+        est.id,
+        {
+          ...item,
+          estId: est.id,
+          ownerId: user.uid,
+        },
+        isUpdate
+      );
+      setRoster((prev) =>
+        isUpdate ? prev.map((r) => (r.id === saved.id ? saved : r)) : [...prev, saved]
+      );
+      pushToast(isUpdate ? `${saved.name} mis à jour.` : `${saved.name} ajouté.`, 'success');
     } catch {
-      pushToast('Impossible d’ajouter cet élément.', 'error');
+      pushToast('Impossible d’enregistrer cet élément.', 'error');
     }
   };
 
@@ -456,7 +544,12 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
     }
   };
 
-  const handleAddReservation = async (title: string, body: string, dateLabel: string) => {
+  const handleAddReservation = async (
+    title: string,
+    body: string,
+    dateLabel: string,
+    meta: CommMeta
+  ) => {
     if (!est || !user) return;
     try {
       const saved = await saveCommItem(est.id, {
@@ -464,8 +557,10 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
         kind: 'reservation',
         title,
         body,
-        authorName: user.displayName || 'Administration',
+        authorName: user.displayName || USER_ROLE_LABELS[activeRole],
+        target: meta.className || 'Salle',
         dateLabel,
+        metaJson: JSON.stringify(meta),
         ownerId: user.uid,
       });
       setComms((prev) => [saved, ...prev]);
@@ -475,18 +570,27 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
     }
   };
 
-  const handleAddEvaluation = async (ev: Omit<Evaluation, 'id' | 'estId' | 'ownerId'>) => {
+  const handleSaveEvaluation = async (
+    ev: Omit<Evaluation, 'id' | 'estId' | 'ownerId'> & { id?: string },
+    isUpdate: boolean
+  ) => {
     if (!est || !user) return;
     try {
-      const saved = await saveEvaluation(est.id, {
-        ...ev,
-        estId: est.id,
-        ownerId: user.uid,
-      });
-      setEvaluations((prev) => [saved, ...prev]);
-      pushToast('Évaluation enregistrée.', 'success');
+      const saved = await saveEvaluation(
+        est.id,
+        {
+          ...ev,
+          estId: est.id,
+          ownerId: user.uid,
+        },
+        isUpdate
+      );
+      setEvaluations((prev) =>
+        isUpdate ? prev.map((e) => (e.id === saved.id ? saved : e)) : [saved, ...prev]
+      );
+      pushToast(isUpdate ? 'Notes mises à jour.' : 'Évaluation enregistrée.', 'success');
     } catch {
-      pushToast('Impossible d’ajouter l’évaluation.', 'error');
+      pushToast('Impossible d’enregistrer l’évaluation.', 'error');
     }
   };
 
@@ -501,18 +605,24 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
     }
   };
 
-  const handleAddAttendance = async (rec: Omit<AttendanceRecord, 'id' | 'estId' | 'ownerId'>) => {
+  const handleBatchSaveAttendance = async (
+    records: Array<Omit<AttendanceRecord, 'id' | 'estId' | 'ownerId'>>
+  ) => {
     if (!est || !user) return;
     try {
-      const saved = await saveAttendance(est.id, {
-        ...rec,
-        estId: est.id,
-        ownerId: user.uid,
-      });
-      setAttendance((prev) => [saved, ...prev]);
-      pushToast('Appel / signalement enregistré.', 'success');
+      const created: AttendanceRecord[] = [];
+      for (const rec of records) {
+        const saved = await saveAttendance(est.id, {
+          ...rec,
+          estId: est.id,
+          ownerId: user.uid,
+        });
+        created.push(saved);
+      }
+      setAttendance((prev) => [...created, ...prev]);
+      pushToast(`${created.length} signalement(s) enregistré(s).`, 'success');
     } catch {
-      pushToast('Impossible d’enregistrer ce signalement.', 'error');
+      pushToast('Impossible d’enregistrer la feuille d’appel.', 'error');
     }
   };
 
@@ -575,22 +685,31 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
     }
   };
 
-  const handleAddComm = async (kind: CommKind, title: string, body: string) => {
+  const handleSaveComm = async (
+    item: Omit<CommItem, 'id' | 'estId' | 'ownerId' | 'authorName'> & {
+      id?: string;
+      authorName?: string;
+    },
+    isUpdate: boolean
+  ) => {
     if (!est || !user) return;
     try {
-      const saved = await saveCommItem(est.id, {
-        estId: est.id,
-        kind,
-        title,
-        body,
-        authorName: user.displayName || 'Administration',
-        dateLabel: new Date().toLocaleDateString('fr-FR'),
-        ownerId: user.uid,
-      });
-      setComms((prev) => [saved, ...prev]);
-      pushToast('Publication enregistrée.', 'success');
+      const saved = await saveCommItem(
+        est.id,
+        {
+          ...item,
+          estId: est.id,
+          authorName: item.authorName || user.displayName || USER_ROLE_LABELS[activeRole],
+          ownerId: user.uid,
+        },
+        isUpdate
+      );
+      setComms((prev) =>
+        isUpdate ? prev.map((c) => (c.id === saved.id ? saved : c)) : [saved, ...prev]
+      );
+      pushToast(isUpdate ? 'Publication mise à jour.' : 'Publication enregistrée.', 'success');
     } catch {
-      pushToast('Impossible de publier ce message.', 'error');
+      pushToast('Impossible d’enregistrer cette publication.', 'error');
     }
   };
 
@@ -604,7 +723,7 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
     }
   };
 
-  const handleSaveSettings = async (
+  const handleSaveEstablishmentPatch = async (
     patch: Partial<
       Pick<Establishment, 'name' | 'city' | 'postalCode' | 'academicYear' | 'accentColor' | 'isPublic'>
     >
@@ -614,9 +733,24 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
       await updateEstablishment(est.id, patch);
       setEst((prev) => (prev ? { ...prev, ...patch } : prev));
       if (patch.accentColor) setAccentColor(patch.accentColor);
-      pushToast('Paramètres de l’établissement enregistrés.', 'success');
     } catch {
-      pushToast('Impossible de sauvegarder les paramètres.', 'error');
+      pushToast('Impossible de sauvegarder les informations de l’établissement.', 'error');
+    }
+  };
+
+  const handleSaveEstSettings = async (next: EstablishmentSettings) => {
+    if (!est || !user) return;
+    try {
+      await saveEstablishmentSettings(est.id, next, user.uid);
+      setSettings(next);
+      try {
+        localStorage.setItem(`proedt_settings_${est.slug}`, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      pushToast(`Paramètres enregistrés pour ${est.name}.`, 'success');
+    } catch {
+      pushToast('Impossible d’enregistrer les paramètres.', 'error');
     }
   };
 
@@ -777,7 +911,16 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
 
   const activeNavLabel = PORTAL_NAV.find((n) => n.id === activeNav)?.label || 'Accueil';
   const roleLabel = USER_ROLE_LABELS[activeRole];
-  const displayName = user?.displayName || est.ownerName || SITE_CREATOR_NAME;
+  const displayName = user?.displayName || est.ownerName || 'Administration';
+  const currentTeacherName =
+    activeRole === 'prof' ? user?.displayName || teachers[0]?.name || '' : '';
+  const visibleNav = PORTAL_NAV.filter((item) => {
+    if (item.id === 'notes') return settings.modulesEnabled.notes;
+    if (item.id === 'vie_scolaire') return settings.modulesEnabled.vieScolaire;
+    if (item.id === 'cahier_de_texte') return settings.modulesEnabled.cahierDeTexte;
+    if (item.id === 'communication') return settings.modulesEnabled.communication;
+    return true;
+  });
   const unjustifiedCount = attendance.filter((a) => !a.justified).length;
 
   const summaryItems = [
@@ -838,7 +981,7 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-          {PORTAL_NAV.map((item) => {
+          {visibleNav.map((item) => {
             const Icon = item.icon;
             const active = activeNav === item.id;
             return (
@@ -1128,6 +1271,11 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
                   <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100 mt-1">
                     Bonjour, {displayName}
                   </h1>
+                  {settings.branding.welcomeMessage && (
+                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 max-w-2xl">
+                      {settings.branding.welcomeMessage}
+                    </p>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 no-print">
                   <PrintMenu />
@@ -1368,24 +1516,34 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
 
           {activeNav === 'ressources' && (
             <ResourcesSection
+              est={est}
               roster={roster}
               schedule={schedule}
               reservations={reservations}
-              canEdit={canEdit && liveSynced}
-              onAddRoster={handleAddRoster}
+              settings={settings}
+              activeRole={activeRole}
+              currentTeacherName={currentTeacherName}
+              canEditEdt={perms.canEditEdt}
+              canEditOwnEdtOnly={perms.canEditOwnEdtOnly}
+              canManageRoster={perms.canManageRoster}
+              canManageReservations={perms.canManageReservations}
+              onSaveRoster={handleSaveRoster}
               onDeleteRoster={handleDeleteRoster}
               onSaveSlot={handleSaveSlot}
               onDeleteSlot={handleDeleteSlot}
               onAddReservation={handleAddReservation}
+              onDeleteReservation={handleDeleteComm}
             />
           )}
 
           {activeNav === 'notes' && (
             <GradesSection
               evaluations={evaluations}
+              students={students}
               classes={classes}
-              canEdit={canEdit && liveSynced}
-              onAddEvaluation={handleAddEvaluation}
+              subjects={subjects}
+              canEdit={perms.canManageGrades}
+              onSaveEvaluation={handleSaveEvaluation}
               onDeleteEvaluation={handleDeleteEvaluation}
             />
           )}
@@ -1394,9 +1552,13 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
             <SchoolLifeSection
               attendance={attendance}
               students={students}
-              classes={classes}
-              canEdit={canEdit && liveSynced}
-              onAddAttendance={handleAddAttendance}
+              teachers={teachers}
+              schedule={schedule}
+              settings={settings}
+              activeRole={activeRole}
+              currentTeacherName={currentTeacherName}
+              canEdit={perms.canManageAttendance}
+              onBatchSaveAttendance={handleBatchSaveAttendance}
               onToggleJustified={handleToggleJustified}
               onDeleteAttendance={handleDeleteAttendance}
             />
@@ -1406,7 +1568,7 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
             <HomeworkSection
               homework={homework}
               classes={classes}
-              canEdit={canEdit && liveSynced}
+              canEdit={perms.canManageHomework}
               onAddHomework={handleAddHomework}
               onToggleDone={handleToggleDone}
               onDeleteHomework={handleDeleteHomework}
@@ -1416,8 +1578,11 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
           {activeNav === 'communication' && (
             <CommsSection
               comms={comms}
-              canEdit={canEdit && liveSynced}
-              onAddComm={handleAddComm}
+              roster={roster}
+              settings={settings}
+              canEdit={perms.canPublishComms}
+              currentUserId={user?.uid || activeRole}
+              onSaveComm={handleSaveComm}
               onDeleteComm={handleDeleteComm}
             />
           )}
@@ -1425,8 +1590,14 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
           {activeNav === 'parametres' && (
             <SettingsSection
               est={est}
-              canEdit={canEdit && liveSynced}
-              onSaveSettings={handleSaveSettings}
+              settings={settings}
+              rooms={rooms}
+              activeRole={activeRole}
+              canEditAdmin={perms.canEditAdmin}
+              darkMode={darkMode}
+              onToggleDarkMode={toggleDarkMode}
+              onSaveEstablishmentPatch={handleSaveEstablishmentPatch}
+              onSaveSettings={handleSaveEstSettings}
               onExportJson={handleExportJson}
             />
           )}

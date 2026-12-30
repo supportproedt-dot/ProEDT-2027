@@ -1,0 +1,394 @@
+import type {
+  CommItem,
+  CommMeta,
+  EstablishmentSettings,
+  GradeStatus,
+  RosterItem,
+  ScheduleSlot,
+  SchoolDay,
+  ScoreEntry,
+  TimeSlotDef,
+  WeeklyCanteenMenu,
+} from '../types/proedt';
+
+export const SCHOOL_DAYS: SchoolDay[] = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi'];
+
+export const DEFAULT_TIME_SLOTS: TimeSlotDef[] = [
+  { id: 'm1', start: '08:00', end: '08:55', label: 'M1' },
+  { id: 'm2', start: '09:00', end: '09:55', label: 'M2' },
+  { id: 'm3', start: '10:10', end: '11:05', label: 'M3' },
+  { id: 'm4', start: '11:10', end: '12:05', label: 'M4' },
+  { id: 's1', start: '13:30', end: '14:25', label: 'S1' },
+  { id: 's2', start: '14:30', end: '15:25', label: 'S2' },
+  { id: 's3', start: '15:40', end: '16:35', label: 'S3' },
+  { id: 's4', start: '16:40', end: '17:35', label: 'S4' },
+];
+
+export const DEFAULT_ESTABLISHMENT_SETTINGS: EstablishmentSettings = {
+  timeSlots: DEFAULT_TIME_SLOTS,
+  wednesdayAfternoonFree: true,
+  wednesdayCutoffTime: '12:30',
+  currentWeek: 'A',
+  allowCallAfterOnly: true,
+  showTeacherInitials: true,
+  staffPermissions: {
+    editEdt: false,
+    manageGrades: false,
+    manageAttendance: true,
+    manageReservations: true,
+    publishComms: true,
+    manageRoster: false,
+  },
+  profPermissions: {
+    editOwnEdt: false,
+    manageReservations: true,
+    publishComms: true,
+  },
+  studentBookableRoomIds: [],
+  branding: {
+    subtitle: '',
+    welcomeMessage: '',
+    logoUrl: '',
+    contactEmail: '',
+    websiteUrl: '',
+    address: '',
+  },
+  modulesEnabled: {
+    notes: true,
+    vieScolaire: true,
+    cahierDeTexte: true,
+    communication: true,
+    cantine: true,
+    sondages: true,
+    reservations: true,
+  },
+};
+
+export function mergeEstablishmentSettings(
+  partial?: Partial<EstablishmentSettings> | null
+): EstablishmentSettings {
+  if (!partial) return DEFAULT_ESTABLISHMENT_SETTINGS;
+  return {
+    ...DEFAULT_ESTABLISHMENT_SETTINGS,
+    ...partial,
+    timeSlots:
+      Array.isArray(partial.timeSlots) && partial.timeSlots.length > 0
+        ? partial.timeSlots
+        : DEFAULT_ESTABLISHMENT_SETTINGS.timeSlots,
+    staffPermissions: {
+      ...DEFAULT_ESTABLISHMENT_SETTINGS.staffPermissions,
+      ...(partial.staffPermissions || {}),
+    },
+    profPermissions: {
+      ...DEFAULT_ESTABLISHMENT_SETTINGS.profPermissions,
+      ...(partial.profPermissions || {}),
+    },
+    studentBookableRoomIds: Array.isArray(partial.studentBookableRoomIds)
+      ? partial.studentBookableRoomIds
+      : [],
+    branding: {
+      ...DEFAULT_ESTABLISHMENT_SETTINGS.branding,
+      ...(partial.branding || {}),
+    },
+    modulesEnabled: {
+      ...DEFAULT_ESTABLISHMENT_SETTINGS.modulesEnabled,
+      ...(partial.modulesEnabled || {}),
+    },
+  };
+}
+
+/**
+ * Formats teacher name with first-name initial(s), handling compound first names:
+ * - "M. Jean-Luc Martin" -> "J.-L. Martin"
+ * - "Mme Marie-Claire Dupont" -> "M.-C. Dupont"
+ * - "Laurent Bernard" -> "L. Bernard"
+ */
+export function formatTeacherInitials(rawName: string): string {
+  const cleaned = (rawName || '')
+    .trim()
+    .replace(/^(M\.|Mr\.?|Mme\.?|Mlle\.?)\s+/i, '');
+  if (!cleaned) return 'À définir';
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0];
+  const firstName = parts[0];
+  const lastName = parts.slice(1).join(' ');
+  const initials = firstName
+    .split('-')
+    .filter(Boolean)
+    .map((p) => `${p.charAt(0).toUpperCase()}.`)
+    .join('-');
+  return `${initials} ${lastName}`;
+}
+
+/**
+ * Splits "NOM Prénom" or "Prénom NOM" cleanly for tabular displays.
+ */
+export function splitPersonName(fullName: string): { lastName: string; firstName: string } {
+  const parts = (fullName || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { lastName: '', firstName: '' };
+  if (parts.length === 1) return { lastName: parts[0], firstName: '' };
+  const firstIsUpper = parts[0] === parts[0].toUpperCase() && parts[0].length > 1;
+  if (firstIsUpper) {
+    return { lastName: parts[0], firstName: parts.slice(1).join(' ') };
+  }
+  return {
+    firstName: parts[0],
+    lastName: parts.slice(1).join(' '),
+  };
+}
+
+export function timeToMinutes(hhmm: string): number {
+  const [h, m] = (hhmm || '00:00').split(':').map((x) => Number(x) || 0);
+  return h * 60 + m;
+}
+
+export function minutesToTime(total: number): string {
+  const clamped = ((total % 1440) + 1440) % 1440;
+  const h = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const m = String(clamped % 60).padStart(2, '0');
+  return `${h}:${m}`;
+}
+
+export function isWednesdayAfternoon(
+  day: SchoolDay,
+  startTime: string,
+  settings: EstablishmentSettings
+): boolean {
+  if (!settings.wednesdayAfternoonFree) return false;
+  if (day !== 'Mercredi') return false;
+  return timeToMinutes(startTime) >= timeToMinutes(settings.wednesdayCutoffTime || '12:30');
+}
+
+export function getSchoolDayFromIsoDate(isoDate: string): SchoolDay | null {
+  if (!isoDate) return null;
+  const d = new Date(`${isoDate}T12:00:00`);
+  const jsDay = d.getDay(); // 0=Sun, 1=Mon...
+  const map: Record<number, SchoolDay> = {
+    1: 'Lundi',
+    2: 'Mardi',
+    3: 'Mercredi',
+    4: 'Jeudi',
+    5: 'Vendredi',
+  };
+  return map[jsDay] || null;
+}
+
+export function getTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function isSlotCancelledOnDate(slot: ScheduleSlot, isoDate?: string): boolean {
+  if (slot.status === 'cancelled') {
+    if (!slot.cancelledDates || slot.cancelledDates.length === 0) return true;
+    return isoDate ? slot.cancelledDates.includes(isoDate) : false;
+  }
+  if (isoDate && slot.cancelledDates && slot.cancelledDates.includes(isoDate)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Returns true if the roll call can be taken for a session starting at (isoDate, startTime).
+ * Rule: CANNOT be taken BEFORE the course starts; CAN be taken infinitely AFTER.
+ */
+export function canTakeRollCall(
+  isoDate: string,
+  startTime: string,
+  allowCallAfterOnly = true
+): { allowed: boolean; reason?: string } {
+  if (!allowCallAfterOnly) return { allowed: true };
+  if (!isoDate || !startTime) return { allowed: true };
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const [hh, mm] = startTime.split(':').map(Number);
+  const slotStart = new Date(y, (m || 1) - 1, d || 1, hh || 0, mm || 0, 0, 0);
+  const now = new Date();
+  if (slotStart.getTime() > now.getTime()) {
+    return {
+      allowed: false,
+      reason: `Appel impossible avant le début du cours (${startTime}).`,
+    };
+  }
+  return { allowed: true };
+}
+
+export function isBirthdayOnDate(birthDateIso: string | undefined, targetIsoDate: string): boolean {
+  if (!birthDateIso || !targetIsoDate) return false;
+  const bParts = birthDateIso.split('-');
+  const tParts = targetIsoDate.split('-');
+  if (bParts.length < 3 || tParts.length < 3) return false;
+  return bParts[1] === tParts[1] && bParts[2] === tParts[2];
+}
+
+export function autoPickRoomForTeacher(
+  teacherName: string,
+  day: SchoolDay,
+  startTime: string,
+  roster: RosterItem[],
+  schedule: ScheduleSlot[]
+): string {
+  const rooms = roster.filter((r) => r.kind === 'room');
+  const teacher = roster.find(
+    (r) =>
+      r.kind === 'teacher' &&
+      r.name.toLowerCase() === (teacherName || '').trim().toLowerCase()
+  );
+  if (teacher?.defaultRoom) return teacher.defaultRoom;
+
+  // Most frequently used room by this teacher
+  const counts = new Map<string, number>();
+  for (const s of schedule) {
+    if (
+      s.teacherName.toLowerCase() === (teacherName || '').trim().toLowerCase() &&
+      s.roomName
+    ) {
+      counts.set(s.roomName, (counts.get(s.roomName) || 0) + 1);
+    }
+  }
+  if (counts.size > 0) {
+    const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    return sorted[0][0];
+  }
+
+  // First free room at this day/time
+  const occupied = new Set(
+    schedule
+      .filter((s) => s.day === day && s.startTime === startTime && s.status !== 'cancelled')
+      .map((s) => s.roomName.toLowerCase())
+  );
+  const free = rooms.find((r) => !occupied.has(r.name.toLowerCase()));
+  if (free) return free.name;
+  return rooms[0]?.name || 'Salle 101';
+}
+
+export const GRADE_STATUS_LABELS: Record<GradeStatus, string> = {
+  note: 'Noté',
+  ABS: 'ABS',
+  DISP: 'DISP',
+  'N.not': 'N.not',
+  'N.rend': 'N.rend',
+  EX: 'EX',
+};
+
+export function computeEvaluationStats(
+  scores: ScoreEntry[],
+  maxScore: number
+): { average: number; min: number; max: number; gradedCount: number; specialCount: number } {
+  const numeric = scores
+    .filter((s) => (!s.status || s.status === 'note') && typeof s.score === 'number' && !Number.isNaN(s.score))
+    .map((s) => Math.max(0, Math.min(maxScore, s.score as number)));
+  const specialCount = scores.filter((s) => s.status && s.status !== 'note').length;
+  if (numeric.length === 0) {
+    return { average: 0, min: 0, max: 0, gradedCount: 0, specialCount };
+  }
+  const sum = numeric.reduce((a, b) => a + b, 0);
+  return {
+    average: Number((sum / numeric.length).toFixed(2)),
+    min: Math.min(...numeric),
+    max: Math.max(...numeric),
+    gradedCount: numeric.length,
+    specialCount,
+  };
+}
+
+export function parseCommMeta(item: CommItem | null | undefined): CommMeta {
+  if (!item?.metaJson) return {};
+  try {
+    return JSON.parse(item.metaJson) as CommMeta;
+  } catch {
+    return {};
+  }
+}
+
+export function safeUrl(url: string): string {
+  const trimmed = (url || '').trim();
+  if (!trimmed) return '#';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('/')) return trimmed;
+  return '#';
+}
+
+const STARTERS = [
+  'Salade de carottes râpées au citron',
+  'Concombres à la menthe et fromage blanc',
+  'Velouté de potiron maison',
+  'Tomates mozzarella & basilic',
+  'Taboulé oriental frais',
+  'Salade composée maïs, dés de jambon',
+  'Betteraves vinaigrette douce',
+  'Rillettes de thon sur toast',
+];
+
+const MAINS = [
+  'Poulet rôti fermier',
+  'Filet de colin sauce citron',
+  'Bolognaise maison',
+  'Couscous royal légumes & volaille',
+  'Lasagnes végétariennes épinards-ricotta',
+  'Parmentier de bœuf gratiné',
+  'Sauté de dinde à la crème',
+  'Pavé de saumon rôti au four',
+  'Curry de pois chiches & légumes (Végé)',
+];
+
+const SIDES = [
+  'Haricots verts persillés',
+  'Purée de pommes de terre maison',
+  'Riz basmati pilaf',
+  'Coquillettes semi-complètes',
+  'Ratatouille provençale',
+  'Gratin de courgettes',
+  'Semoule fine aux épices douces',
+  'Brocolis vapeur & pommes noisette',
+];
+
+const DAIRIES = [
+  'Yaourt nature bio',
+  'Comté AOP',
+  'Emmental râpé',
+  'Fromage blanc miel',
+  'Petit-suisse aux fruits',
+  'Camembert doux',
+  'Chèvre frais',
+];
+
+const DESSERTS = [
+  'Pomme Golden de Savoie',
+  'Compote pomme-poire sans sucre ajouté',
+  'Poire Conférence',
+  'Salade de fruits de saison',
+  'Mousse au chocolat noir',
+  'Clémentines',
+  'Tarte aux pommes maison',
+  'Banane bio',
+];
+
+export function generateWeeklyCanteenSuggestion(weekLabel?: string): WeeklyCanteenMenu {
+  const shuffle = <T,>(arr: T[]): T[] => [...arr].sort(() => Math.random() - 0.5);
+  const st = shuffle(STARTERS);
+  const ma = shuffle(MAINS);
+  const si = shuffle(SIDES);
+  const da = shuffle(DAIRIES);
+  const de = shuffle(DESSERTS);
+
+  const label =
+    weekLabel?.trim() ||
+    `Semaine du ${new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}`;
+
+  return {
+    weekLabel: label,
+    days: SCHOOL_DAYS.map((day, idx) => ({
+      day,
+      starter: st[idx % st.length],
+      main: ma[idx % ma.length],
+      side: si[idx % si.length],
+      dairy: da[idx % da.length],
+      dessert: de[idx % de.length],
+      note: idx === 4 ? 'Option végétarienne disponible' : idx === 2 ? 'Menu bio local' : '',
+    })),
+  };
+}
