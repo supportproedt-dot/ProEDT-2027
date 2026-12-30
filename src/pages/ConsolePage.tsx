@@ -21,6 +21,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { AdminAuthPanel } from '../components/AdminAuthPanel';
 import { BrandImage } from '../components/PublicLayout';
 import { PrintMenu } from '../components/PrintMenu';
 import { SiteCustomizerTab } from '../components/console/SiteCustomizerTab';
@@ -49,11 +50,14 @@ import type {
 export function ConsolePage() {
   const {
     user,
+    emailVerified,
     authReady,
     isSuperAdmin,
     darkMode,
     toggleDarkMode,
     signInGoogle,
+    resendVerificationEmail,
+    refreshAuthUser,
     logout,
     navigate,
     pushToast,
@@ -104,7 +108,7 @@ export function ConsolePage() {
   const [replyBody, setReplyBody] = useState('');
 
   const loadBases = useCallback(async () => {
-    if (!user) return;
+    if (!user || !emailVerified) return;
     setLoading(true);
     try {
       const rows = await fetchManagedEstablishments(user.uid, user.email);
@@ -114,21 +118,21 @@ export function ConsolePage() {
     } finally {
       setLoading(false);
     }
-  }, [user, pushToast]);
+  }, [user, emailVerified, pushToast]);
 
   useEffect(() => {
-    if (authReady && user) {
+    if (authReady && user && emailVerified) {
       loadBases();
     }
-  }, [authReady, user, loadBases]);
+  }, [authReady, user, emailVerified, loadBases]);
 
   useEffect(() => {
-    if (tab === 'tickets' && user) {
+    if (tab === 'tickets' && user && emailVerified) {
       fetchSupportTickets(user.uid, user.email)
         .then(setTickets)
         .catch(() => setTickets([]));
     }
-  }, [tab, user]);
+  }, [tab, user, emailVerified]);
 
   useEffect(() => {
     if (!activeTicket) {
@@ -458,29 +462,45 @@ export function ConsolePage() {
         {!authReady ? (
           <div className="py-16 text-center text-sm text-slate-500">Chargement…</div>
         ) : !user ? (
-          <div className="max-w-lg mx-auto bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-5 mt-8">
-            <div className="w-12 h-12 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center mx-auto">
-              <ShieldCheck className="w-6 h-6" />
-            </div>
-            <div>
+          <div className="max-w-lg mx-auto bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-2xl p-8 space-y-5 mt-8">
+            <div className="text-center">
+              <div className="w-12 h-12 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center mx-auto mb-4">
+                <ShieldCheck className="w-6 h-6" />
+              </div>
               <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
                 Console Super Admin
               </h1>
               <p className="text-sm text-slate-600 dark:text-slate-300 mt-2">
-                Connectez-vous avec votre compte Google pour accéder à vos bases établissements, créer ou restaurer vos données ProEDT 2027 et gérer vos liens dédiés.
+                Connectez-vous avec Google ou par e-mail et mot de passe pour gérer vos bases établissements et personnaliser {siteConfig.siteName}.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={signInGoogle}
-              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[var(--accent)] text-white text-sm font-semibold hover:opacity-90 cursor-pointer"
-            >
-              <ShieldCheck className="w-4 h-4" />
-              <span>Continuer avec Google</span>
-            </button>
+            <AdminAuthPanel />
           </div>
         ) : (
           <>
+            {!emailVerified && (
+              <div className="mb-6 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+                  <strong>Vérification d’e-mail requise :</strong> pour sécuriser la base et activer vos droits d’administrateur, cliquez sur le lien envoyé à <span className="font-mono">{user.email}</span>.
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => resendVerificationEmail().catch(() => pushToast('Envoi impossible pour le moment.', 'error'))}
+                    className="px-3 py-1.5 rounded-lg border border-amber-400 dark:border-amber-700 bg-white dark:bg-[#0F161E] text-xs font-semibold text-amber-900 dark:text-amber-200 cursor-pointer"
+                  >
+                    Renvoyer l’e-mail
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => refreshAuthUser()}
+                    className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold cursor-pointer hover:bg-amber-700"
+                  >
+                    J’ai vérifié
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-8 border-b border-slate-200 dark:border-slate-800">
               <div>
                 <p className="text-[13px] font-semibold mb-1 text-[var(--accent-text)]">

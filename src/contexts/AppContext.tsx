@@ -1,8 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
+  reload,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
@@ -34,11 +40,17 @@ interface AppContextValue {
   route: string;
   navigate: (path: string) => void;
   user: User | null;
+  emailVerified: boolean;
   authReady: boolean;
   isSuperAdmin: boolean;
   darkMode: boolean;
   toggleDarkMode: () => void;
   signInGoogle: () => Promise<User | null>;
+  signInEmail: (email: string, password: string) => Promise<User>;
+  signUpEmail: (email: string, password: string, displayName?: string) => Promise<User>;
+  resetPasswordEmail: (email: string) => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
+  refreshAuthUser: () => Promise<boolean>;
   logout: () => Promise<void>;
   authModalOpen: boolean;
   authModalMode: 'superadmin' | 'scolaire';
@@ -79,6 +91,7 @@ function readCachedConfig(): SiteConfig {
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [route, setRoute] = useState<string>(() => normalizePath(window.location.pathname));
   const [user, setUser] = useState<User | null>(null);
+  const [emailVerified, setEmailVerified] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
@@ -143,6 +156,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (u) => {
       setUser(u);
+      setEmailVerified(Boolean(u?.emailVerified));
       setAuthReady(true);
       if (u && u.emailVerified) {
         try {
@@ -204,6 +218,72 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [pushToast]);
 
+  const signInEmail = useCallback(
+    async (email: string, password: string): Promise<User> => {
+      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+      setUser(cred.user);
+      setEmailVerified(cred.user.emailVerified);
+      setAuthModalOpen(false);
+      pushToast(`Connecté en tant que ${cred.user.displayName || cred.user.email}`, 'success');
+      return cred.user;
+    },
+    [pushToast]
+  );
+
+  const signUpEmail = useCallback(
+    async (email: string, password: string, displayName?: string): Promise<User> => {
+      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      const cleanName = displayName?.trim();
+      if (cleanName) {
+        await updateProfile(cred.user, { displayName: cleanName.slice(0, 120) });
+      }
+      await sendEmailVerification(cred.user).catch(() => {});
+      setUser(cred.user);
+      setEmailVerified(cred.user.emailVerified);
+      setAuthModalOpen(false);
+      pushToast(
+        'Compte créé. Vérifiez votre boîte mail pour activer l’accès complet.',
+        'info'
+      );
+      return cred.user;
+    },
+    [pushToast]
+  );
+
+  const resetPasswordEmail = useCallback(
+    async (email: string): Promise<void> => {
+      await sendPasswordResetEmail(auth, email.trim());
+      pushToast('E-mail de réinitialisation envoyé si un compte existe.', 'success');
+    },
+    [pushToast]
+  );
+
+  const resendVerificationEmail = useCallback(async (): Promise<void> => {
+    if (!auth.currentUser) return;
+    await sendEmailVerification(auth.currentUser);
+    pushToast('E-mail de vérification renvoyé.', 'success');
+  }, [pushToast]);
+
+  const refreshAuthUser = useCallback(async (): Promise<boolean> => {
+    if (!auth.currentUser) return false;
+    await reload(auth.currentUser);
+    await auth.currentUser.getIdToken(true);
+    const verified = Boolean(auth.currentUser.emailVerified);
+    setEmailVerified(verified);
+    setUser(auth.currentUser);
+    if (verified) {
+      try {
+        await syncUserProfile(auth.currentUser);
+      } catch {
+        // ignore if rules block
+      }
+      pushToast('Adresse e-mail vérifiée ! Accès complet activé.', 'success');
+    } else {
+      pushToast('Adresse e-mail pas encore vérifiée. Consultez vos e-mails (et spams).', 'warning');
+    }
+    return verified;
+  }, [pushToast]);
+
   const logout = useCallback(async () => {
     await signOut(auth);
     pushToast('Déconnexion effectuée.', 'info');
@@ -262,7 +342,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const isSuperAdmin = Boolean(
-    user && user.emailVerified && isSiteAdminEmail(user.email)
+    user && emailVerified && isSiteAdminEmail(user.email)
   );
 
   return (
@@ -271,11 +351,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         route,
         navigate,
         user,
+        emailVerified,
         authReady,
         isSuperAdmin,
         darkMode,
         toggleDarkMode,
         signInGoogle,
+        signInEmail,
+        signUpEmail,
+        resetPasswordEmail,
+        resendVerificationEmail,
+        refreshAuthUser,
         logout,
         authModalOpen,
         authModalMode,

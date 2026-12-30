@@ -8,6 +8,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
+import { AdminAuthPanel } from './AdminAuthPanel';
 import { useApp } from '../contexts/AppContext';
 import { fetchPublicEstablishments } from '../services/firestoreService';
 import type { Establishment } from '../types/proedt';
@@ -29,7 +30,6 @@ export function AuthModal() {
     authModalOpen,
     authModalMode,
     closeAuthModal,
-    signInGoogle,
     navigate,
     pushToast,
   } = useApp();
@@ -87,13 +87,6 @@ export function AuthModal() {
         pushToast('Accès à la position refusé ou indisponible.', 'warning');
       }
     );
-  };
-
-  const handleGoogleSignIn = async () => {
-    const signedUser = await signInGoogle();
-    if (signedUser) {
-      navigate('/console');
-    }
   };
 
   return (
@@ -158,22 +151,11 @@ export function AuthModal() {
 
         <div className="p-6">
           {tab === 'superadmin' ? (
-            <div className="space-y-5">
+            <div className="space-y-4">
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                 Accédez à la <strong>Console Super Admin</strong> pour créer, associer, sauvegarder et administrer vos bases établissements et vos liens web dédiés.
               </p>
-              <button
-                type="button"
-                onClick={handleGoogleSignIn}
-                className="w-full inline-flex items-center justify-center gap-2.5 px-5 py-3 rounded-xl bg-[var(--accent)] text-white text-sm font-semibold hover:opacity-90 transition-opacity cursor-pointer"
-              >
-                <ShieldCheck className="w-4 h-4" />
-                <span>Continuer avec Google</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-              <p className="text-xs text-slate-500 dark:text-slate-400 text-center">
-                Authentification sécurisée via Google (Firebase Auth). Vos données sont enregistrées dans votre base dédiée.
-              </p>
+              <AdminAuthPanel onSuccess={() => navigate('/console')} />
             </div>
           ) : (
             <div className="space-y-4">
