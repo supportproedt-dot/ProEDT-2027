@@ -1,0 +1,791 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Global Hardened Helpers
+    // ------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string
+        && slug.size() >= 2
+        && slug.size() <= 80
+        && slug.matches('^[a-z0-9\\-]+$');
+    }
+
+    function isValidColor(c) {
+      return c is string && c.size() == 7 && c.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified()
+        && request.auth.token.email in [
+          'bibollettimeo@gmail.com',
+          'support.proedt@gmail.com'
+        ];
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isEstOwner(estId) {
+      return isVerified()
+        && exists(/databases/$(database)/documents/establishments/$(estId))
+        && get(/databases/$(database)/documents/establishments/$(estId)).data.ownerId == request.auth.uid;
+    }
+
+    function canManageEst(estId) {
+      return isAdmin() || isEstOwner(estId);
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidOptionalNumber(data, key) {
+      return !(key in data) || (data[key] is number);
+    }
+
+    // ------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // ------------------------------------------------------------------
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'darkMode', 'createdAt', 'updatedAt'])
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() <= 200
+        && (!( 'darkMode' in data ) || data.darkMode is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStatsMap(s) {
+      return s is map
+        && s.keys().hasOnly([
+          'eleves', 'responsables', 'professeurs', 'personnels',
+          'classes', 'groupes', 'matieres', 'salles',
+          'reservations', 'materiels', 'bulletins', 'documents', 'comptes'
+        ]);
+    }
+
+    function isValidEstablishment(data) {
+      return data.keys().hasAll([
+          'slug', 'name', 'type', 'city', 'academicYear',
+          'isPublic', 'mode', 'ownerId', 'ownerName', 'stats', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'slug', 'name', 'type', 'city', 'postalCode', 'academicYear',
+          'accentColor', 'isPublic', 'mode', 'ownerId', 'ownerName',
+          'lat', 'lng', 'stats', 'createdAt', 'updatedAt'
+        ])
+        && isValidSlug(data.slug)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && data.type in ['Collège', 'Lycée', 'Cité scolaire', 'Établissement privé', 'École', 'Campus']
+        && data.city is string && data.city.size() <= 100
+        && isValidOptionalString(data, 'postalCode', 16)
+        && data.academicYear is string && data.academicYear.size() <= 20
+        && (!( 'accentColor' in data ) || isValidColor(data.accentColor))
+        && data.isPublic is bool
+        && data.mode in ['vierge', 'demo', 'personnalisee']
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() <= 120
+        && isValidOptionalNumber(data, 'lat')
+        && isValidOptionalNumber(data, 'lng')
+        && isValidStatsMap(data.stats)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRosterItem(data, estId) {
+      return data.keys().hasAll(['estId', 'kind', 'name', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'estId', 'kind', 'name', 'code', 'className', 'detail',
+          'email', 'capacity', 'average', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.estId == estId
+        && data.kind in ['class', 'group', 'subject', 'room', 'teacher', 'staff', 'student', 'material']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && isValidOptionalString(data, 'code', 40)
+        && isValidOptionalString(data, 'className', 60)
+        && isValidOptionalString(data, 'detail', 240)
+        && isValidOptionalString(data, 'email', 200)
+        && isValidOptionalNumber(data, 'capacity')
+        && isValidOptionalNumber(data, 'average')
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScheduleSlot(data, estId) {
+      return data.keys().hasAll([
+          'estId', 'day', 'startTime', 'endTime', 'subject',
+          'className', 'teacherName', 'roomName', 'status',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'estId', 'day', 'startTime', 'endTime', 'subject',
+          'className', 'teacherName', 'roomName', 'status',
+          'note', 'replacementTeacher', 'replacementRoom',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.estId == estId
+        && data.day in ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi']
+        && data.startTime is string && data.startTime.size() <= 10
+        && data.endTime is string && data.endTime.size() <= 10
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
+        && data.className is string && data.className.size() >= 1 && data.className.size() <= 60
+        && data.teacherName is string && data.teacherName.size() <= 120
+        && data.roomName is string && data.roomName.size() <= 60
+        && data.status in ['normal', 'cancelled', 'replaced', 'room_changed']
+        && isValidOptionalString(data, 'note', 300)
+        && isValidOptionalString(data, 'replacementTeacher', 120)
+        && isValidOptionalString(data, 'replacementRoom', 60)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEvaluation(data, estId) {
+      return data.keys().hasAll([
+          'estId', 'title', 'subject', 'className', 'period',
+          'date', 'coefficient', 'maxScore', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'estId', 'title', 'subject', 'className', 'period',
+          'date', 'coefficient', 'maxScore', 'average', 'gradesCount', 'scores',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.estId == estId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.subject is string && data.subject.size() <= 100
+        && data.className is string && data.className.size() <= 60
+        && data.period in ['Trimestre 1', 'Trimestre 2', 'Trimestre 3']
+        && data.date is string && data.date.size() <= 20
+        && data.coefficient is number && data.coefficient >= 0.5 && data.coefficient <= 20
+        && data.maxScore is number && data.maxScore >= 1 && data.maxScore <= 100
+        && isValidOptionalNumber(data, 'average')
+        && isValidOptionalNumber(data, 'gradesCount')
+        && (!( 'scores' in data ) || (
+          data.scores is list
+          && data.scores.size() <= 60
+          && (data.scores.size() == 0 || data.scores[0] is map)
+        ))
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttendance(data, estId) {
+      return data.keys().hasAll([
+          'estId', 'studentName', 'className', 'type', 'date',
+          'slot', 'justified', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'estId', 'studentName', 'className', 'type', 'date',
+          'slot', 'reason', 'justified', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.estId == estId
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && data.className is string && data.className.size() <= 60
+        && data.type in ['absence', 'retard', 'incident']
+        && data.date is string && data.date.size() <= 20
+        && data.slot is string && data.slot.size() <= 20
+        && isValidOptionalString(data, 'reason', 300)
+        && data.justified is bool
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHomework(data, estId) {
+      return data.keys().hasAll([
+          'estId', 'className', 'subject', 'title', 'description',
+          'dueDate', 'teacherName', 'done', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'estId', 'className', 'subject', 'title', 'description',
+          'dueDate', 'teacherName', 'done', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.estId == estId
+        && data.className is string && data.className.size() <= 60
+        && data.subject is string && data.subject.size() <= 100
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.description is string && data.description.size() <= 2000
+        && data.dueDate is string && data.dueDate.size() <= 20
+        && data.teacherName is string && data.teacherName.size() <= 120
+        && data.done is bool
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommItem(data, estId) {
+      return data.keys().hasAll([
+          'estId', 'kind', 'title', 'body', 'authorName',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'estId', 'kind', 'title', 'body', 'authorName',
+          'target', 'dateLabel', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.estId == estId
+        && data.kind in ['message', 'news', 'poll', 'canteen', 'activity', 'reservation']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.body is string && data.body.size() <= 2000
+        && data.authorName is string && data.authorName.size() <= 120
+        && isValidOptionalString(data, 'target', 120)
+        && isValidOptionalString(data, 'dateLabel', 60)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStickyNote(data, estId) {
+      return data.keys().hasAll([
+          'estId', 'title', 'content', 'color', 'order',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'estId', 'title', 'content', 'color', 'order',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.estId == estId
+        && data.title is string && data.title.size() <= 80
+        && data.content is string && data.content.size() <= 2000
+        && data.color in ['yellow', 'blue', 'green', 'pink', 'white']
+        && data.order is number
+        && data.ownerId == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicDoc(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'category', 'fileName', 'fileType',
+          'fileSizeLabel', 'publishedDate', 'contentText', 'ownerId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'description', 'category', 'fileName', 'fileType',
+          'fileSizeLabel', 'publishedDate', 'contentText', 'ownerId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.description is string && data.description.size() <= 1000
+        && data.category is string && data.category.size() <= 60
+        && data.fileName is string && data.fileName.size() <= 120
+        && data.fileType in ['PDF', 'DOCX', 'MD', 'TXT']
+        && data.fileSizeLabel is string && data.fileSizeLabel.size() <= 30
+        && data.publishedDate is string && data.publishedDate.size() <= 20
+        && data.contentText is string && data.contentText.size() <= 8000
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupportTicket(data) {
+      return data.keys().hasAll([
+          'ticketCode', 'firstName', 'lastName', 'email', 'category',
+          'subject', 'message', 'status', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ticketCode', 'firstName', 'lastName', 'email', 'category',
+          'subject', 'message', 'status', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.ticketCode is string && data.ticketCode.size() <= 32 && data.ticketCode.matches('^[A-Z0-9\\-]+$')
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 80
+        && data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 80
+        && data.email is string && data.email.size() <= 200
+        && data.category is string && data.category.size() <= 80
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 200
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 10000
+        && data.status in ['open', 'answered', 'closed']
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTicketReply(data) {
+      return data.keys().hasAll(['authorName', 'authorId', 'isSupport', 'body', 'createdAt'])
+        && data.keys().hasOnly(['authorName', 'authorId', 'isSupport', 'body', 'createdAt'])
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.authorId == request.auth.uid
+        && data.isSupport is bool
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 5000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSeedMeta(data) {
+      return data.keys().hasAll(['seeded', 'seededBy', 'updatedAt'])
+        && data.keys().hasOnly(['seeded', 'seededBy', 'updatedAt'])
+        && data.seeded is bool
+        && data.seededBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSiteConfig(data) {
+      return data.keys().hasAll([
+          'accentColor', 'logoUrl', 'siteName', 'siteSubtitle', 'siteVersion',
+          'creatorName', 'publicHost', 'supportEmail', 'footerTagline',
+          'showFloatingSupport', 'pagesJson', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'accentColor', 'logoUrl', 'siteName', 'siteSubtitle', 'siteVersion',
+          'creatorName', 'publicHost', 'supportEmail', 'footerTagline',
+          'showFloatingSupport', 'pagesJson', 'updatedBy', 'updatedAt'
+        ])
+        && isValidColor(data.accentColor)
+        && data.logoUrl is string && data.logoUrl.size() <= 200000
+        && data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 100
+        && data.siteSubtitle is string && data.siteSubtitle.size() <= 120
+        && data.siteVersion is string && data.siteVersion.size() <= 30
+        && data.creatorName is string && data.creatorName.size() <= 100
+        && data.publicHost is string && data.publicHost.size() <= 120
+        && data.supportEmail is string && data.supportEmail.size() <= 200
+        && data.footerTagline is string && data.footerTagline.size() <= 160
+        && data.showFloatingSupport is bool
+        && data.pagesJson is string && data.pagesJson.size() <= 30000
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // Collection Match Blocks
+    // ------------------------------------------------------------------
+
+    // Super Admin Markers
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isAdmin()
+        && isValidAdminMarker(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Private User Profiles (PII isolated)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerified()
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'darkMode', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Establishments (Public directory metadata ONLY — zero PII)
+    match /establishments/{estId} {
+      allow get: if isValidId(estId)
+        && (existing().isPublic == true || isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if existing().isPublic == true
+        || isAdmin()
+        || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(estId)
+        && isVerified()
+        && isValidEstablishment(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(estId)
+        && isVerified()
+        && isValidEstablishment(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'slug', 'name', 'type', 'city', 'postalCode', 'academicYear',
+              'accentColor', 'isPublic', 'mode', 'lat', 'lng', 'stats', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(estId)
+        && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+
+      // Subcollection: Roster (students, teachers, staff, classes, groups, subjects, rooms, materials)
+      match /roster/{itemId} {
+        allow get: if isValidId(estId) && isValidId(itemId) && canManageEst(estId);
+        allow list: if canManageEst(estId);
+        allow create: if isValidId(estId) && isValidId(itemId)
+          && isVerified()
+          && isValidRosterItem(incoming(), estId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && canManageEst(estId);
+        allow update: if isValidId(estId) && isValidId(itemId)
+          && isVerified()
+          && isValidRosterItem(incoming(), estId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().estId == existing().estId
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || (
+              canManageEst(estId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'kind', 'name', 'code', 'className', 'detail',
+                'email', 'capacity', 'average', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(estId) && isValidId(itemId) && canManageEst(estId);
+      }
+
+      // Subcollection: Timetable Schedule
+      match /schedule/{slotId} {
+        allow get: if isValidId(estId) && isValidId(slotId) && canManageEst(estId);
+        allow list: if canManageEst(estId);
+        allow create: if isValidId(estId) && isValidId(slotId)
+          && isVerified()
+          && isValidScheduleSlot(incoming(), estId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && canManageEst(estId);
+        allow update: if isValidId(estId) && isValidId(slotId)
+          && isVerified()
+          && isValidScheduleSlot(incoming(), estId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().estId == existing().estId
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || (
+              canManageEst(estId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'day', 'startTime', 'endTime', 'subject', 'className',
+                'teacherName', 'roomName', 'status', 'note',
+                'replacementTeacher', 'replacementRoom', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(estId) && isValidId(slotId) && canManageEst(estId);
+      }
+
+      // Subcollection: Evaluations & Grades
+      match /evaluations/{evalId} {
+        allow get: if isValidId(estId) && isValidId(evalId) && canManageEst(estId);
+        allow list: if canManageEst(estId);
+        allow create: if isValidId(estId) && isValidId(evalId)
+          && isVerified()
+          && isValidEvaluation(incoming(), estId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && canManageEst(estId);
+        allow update: if isValidId(estId) && isValidId(evalId)
+          && isVerified()
+          && isValidEvaluation(incoming(), estId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().estId == existing().estId
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || (
+              canManageEst(estId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'subject', 'className', 'period', 'date',
+                'coefficient', 'maxScore', 'average', 'gradesCount', 'scores', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(estId) && isValidId(evalId) && canManageEst(estId);
+      }
+
+      // Subcollection: Attendance & Incidents
+      match /attendance/{attId} {
+        allow get: if isValidId(estId) && isValidId(attId) && canManageEst(estId);
+        allow list: if canManageEst(estId);
+        allow create: if isValidId(estId) && isValidId(attId)
+          && isVerified()
+          && isValidAttendance(incoming(), estId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && canManageEst(estId);
+        allow update: if isValidId(estId) && isValidId(attId)
+          && isVerified()
+          && isValidAttendance(incoming(), estId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().estId == existing().estId
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || (
+              canManageEst(estId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'studentName', 'className', 'type', 'date', 'slot',
+                'reason', 'justified', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(estId) && isValidId(attId) && canManageEst(estId);
+      }
+
+      // Subcollection: Homework (Cahier de texte)
+      match /homework/{hwId} {
+        allow get: if isValidId(estId) && isValidId(hwId) && canManageEst(estId);
+        allow list: if canManageEst(estId);
+        allow create: if isValidId(estId) && isValidId(hwId)
+          && isVerified()
+          && isValidHomework(incoming(), estId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && canManageEst(estId);
+        allow update: if isValidId(estId) && isValidId(hwId)
+          && isVerified()
+          && isValidHomework(incoming(), estId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().estId == existing().estId
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || (
+              canManageEst(estId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'className', 'subject', 'title', 'description',
+                'dueDate', 'teacherName', 'done', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(estId) && isValidId(hwId) && canManageEst(estId);
+      }
+
+      // Subcollection: Comms (news, messages, polls, canteen, activity, reservations)
+      match /comms/{commId} {
+        allow get: if isValidId(estId) && isValidId(commId) && canManageEst(estId);
+        allow list: if canManageEst(estId);
+        allow create: if isValidId(estId) && isValidId(commId)
+          && isVerified()
+          && isValidCommItem(incoming(), estId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && canManageEst(estId);
+        allow update: if isValidId(estId) && isValidId(commId)
+          && isVerified()
+          && isValidCommItem(incoming(), estId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().estId == existing().estId
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || (
+              canManageEst(estId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'kind', 'title', 'body', 'authorName',
+                'target', 'dateLabel', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(estId) && isValidId(commId) && canManageEst(estId);
+      }
+
+      // Subcollection: Personal Sticky Notes (Pense-bête)
+      match /notes/{noteId} {
+        allow get: if isValidId(estId) && isValidId(noteId)
+          && isSignedIn() && existing().ownerId == request.auth.uid;
+        allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(estId) && isValidId(noteId)
+          && isVerified()
+          && isValidStickyNote(incoming(), estId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && canManageEst(estId);
+        allow update: if isValidId(estId) && isValidId(noteId)
+          && isVerified()
+          && isValidStickyNote(incoming(), estId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().estId == existing().estId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'content', 'color', 'order', 'updatedAt'
+          ]);
+        allow delete: if isValidId(estId) && isValidId(noteId)
+          && isSignedIn() && existing().ownerId == request.auth.uid;
+      }
+    }
+
+    // Public Documentation Library
+    match /docs/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if true;
+      allow create: if isValidId(docId)
+        && isAdmin()
+        && isValidPublicDoc(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId)
+        && isAdmin()
+        && isValidPublicDoc(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'category', 'fileName', 'fileType',
+          'fileSizeLabel', 'publishedDate', 'contentText', 'updatedAt'
+        ]);
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    // Support Tickets (PII isolated: owner or admin only)
+    match /supportTickets/{ticketId} {
+      allow get: if isValidId(ticketId)
+        && (isAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid));
+      allow list: if isAdmin()
+        || (isSignedIn() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(ticketId)
+        && isVerified()
+        && isValidSupportTicket(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(ticketId)
+        && isVerified()
+        && isValidSupportTicket(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().ticketCode == existing().ticketCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().ownerId == request.auth.uid
+            && existing().status != 'closed'
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'message', 'subject', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(ticketId) && isAdmin();
+
+      match /replies/{replyId} {
+        allow get: if isValidId(ticketId) && isValidId(replyId)
+          && (
+            isAdmin()
+            || (isSignedIn()
+              && exists(/databases/$(database)/documents/supportTickets/$(ticketId))
+              && get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.ownerId == request.auth.uid)
+          );
+        allow list: if isAdmin()
+          || (isSignedIn()
+            && exists(/databases/$(database)/documents/supportTickets/$(ticketId))
+            && get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.ownerId == request.auth.uid);
+        allow create: if isValidId(ticketId) && isValidId(replyId)
+          && isVerified()
+          && isValidTicketReply(incoming())
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/supportTickets/$(ticketId))
+          && (
+            isAdmin()
+            || (
+              incoming().isSupport == false
+              && get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.ownerId == request.auth.uid
+              && get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.status != 'closed'
+            )
+          );
+        allow update: if false;
+        allow delete: if isValidId(ticketId) && isValidId(replyId) && isAdmin();
+      }
+    }
+
+    // Seed Meta Sentinel
+    match /meta/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(docId)
+        && isAdmin()
+        && isValidSeedMeta(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    // Global Site Customization (publicly readable, admin-only writable)
+    match /siteConfig/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if isAdmin();
+      allow create, update: if isValidId(docId)
+        && isAdmin()
+        && isValidSiteConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "ProEDT 2027",
+  "description": "Plateforme ProEDT 2027 pour collèges et lycées : créez vos bases établissements, gérez vos sites dédiés, emplois du temps, notes, vie scolaire, cahier de texte et console Super Admin.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,339 @@
+{
+  "entities": {
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Marker document granting Super Admin privileges.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private profile for a ProEDT Super Admin user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "darkMode": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "Establishment": {
+      "title": "Establishment",
+      "description": "Public-safe metadata and aggregate counters for a school base.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "type": { "type": "string", "enum": ["Collège", "Lycée", "Cité scolaire", "Établissement privé", "École", "Campus"] },
+        "city": { "type": "string", "maxLength": 100 },
+        "postalCode": { "type": "string", "maxLength": 16 },
+        "academicYear": { "type": "string", "maxLength": 20 },
+        "accentColor": { "type": "string", "maxLength": 20, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "isPublic": { "type": "boolean" },
+        "mode": { "type": "string", "enum": ["vierge", "demo", "personnalisee"] },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "stats": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "name", "type", "city", "academicYear", "isPublic", "mode", "ownerId", "ownerName", "stats", "createdAt", "updatedAt"]
+    },
+    "RosterItem": {
+      "title": "RosterItem",
+      "description": "Private school entity record (student, teacher, staff, class, group, subject, room, material).",
+      "type": "object",
+      "properties": {
+        "estId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["class", "group", "subject", "room", "teacher", "staff", "student", "material"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "code": { "type": "string", "maxLength": 40 },
+        "className": { "type": "string", "maxLength": 60 },
+        "detail": { "type": "string", "maxLength": 240 },
+        "email": { "type": "string", "maxLength": 200 },
+        "capacity": { "type": "number" },
+        "average": { "type": "number" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["estId", "kind", "name", "ownerId", "createdAt", "updatedAt"]
+    },
+    "ScheduleSlot": {
+      "title": "ScheduleSlot",
+      "description": "Weekly timetable course slot with cancellation/replacement tracking.",
+      "type": "object",
+      "properties": {
+        "estId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "day": { "type": "string", "enum": ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi"] },
+        "startTime": { "type": "string", "maxLength": 10 },
+        "endTime": { "type": "string", "maxLength": 10 },
+        "subject": { "type": "string", "maxLength": 100 },
+        "className": { "type": "string", "maxLength": 60 },
+        "teacherName": { "type": "string", "maxLength": 120 },
+        "roomName": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["normal", "cancelled", "replaced", "room_changed"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "replacementTeacher": { "type": "string", "maxLength": 120 },
+        "replacementRoom": { "type": "string", "maxLength": 60 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["estId", "day", "startTime", "endTime", "subject", "className", "teacherName", "roomName", "status", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Evaluation": {
+      "title": "Evaluation",
+      "description": "Assessment with bounded list of student scores.",
+      "type": "object",
+      "properties": {
+        "estId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "subject": { "type": "string", "maxLength": 100 },
+        "className": { "type": "string", "maxLength": 60 },
+        "period": { "type": "string", "enum": ["Trimestre 1", "Trimestre 2", "Trimestre 3"] },
+        "date": { "type": "string", "maxLength": 20 },
+        "coefficient": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "average": { "type": "number" },
+        "gradesCount": { "type": "number" },
+        "scores": { "type": "array" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["estId", "title", "subject", "className", "period", "date", "coefficient", "maxScore", "ownerId", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Student absence, tardy, or incident record.",
+      "type": "object",
+      "properties": {
+        "estId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "className": { "type": "string", "maxLength": 60 },
+        "type": { "type": "string", "enum": ["absence", "retard", "incident"] },
+        "date": { "type": "string", "maxLength": 20 },
+        "slot": { "type": "string", "maxLength": 20 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "justified": { "type": "boolean" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["estId", "studentName", "className", "type", "date", "slot", "justified", "ownerId", "createdAt", "updatedAt"]
+    },
+    "HomeworkEntry": {
+      "title": "HomeworkEntry",
+      "description": "Cahier de texte homework or lesson record.",
+      "type": "object",
+      "properties": {
+        "estId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "className": { "type": "string", "maxLength": 60 },
+        "subject": { "type": "string", "maxLength": 100 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "teacherName": { "type": "string", "maxLength": 120 },
+        "done": { "type": "boolean" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["estId", "className", "subject", "title", "description", "dueDate", "teacherName", "done", "ownerId", "createdAt", "updatedAt"]
+    },
+    "CommItem": {
+      "title": "CommItem",
+      "description": "News, message, poll, canteen menu, activity log, or room reservation.",
+      "type": "object",
+      "properties": {
+        "estId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["message", "news", "poll", "canteen", "activity", "reservation"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "body": { "type": "string", "maxLength": 2000 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "target": { "type": "string", "maxLength": 120 },
+        "dateLabel": { "type": "string", "maxLength": 60 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["estId", "kind", "title", "body", "authorName", "ownerId", "createdAt", "updatedAt"]
+    },
+    "StickyNote": {
+      "title": "StickyNote",
+      "description": "Personal Pense-bête sticky note inside the school portal.",
+      "type": "object",
+      "properties": {
+        "estId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 80 },
+        "content": { "type": "string", "maxLength": 2000 },
+        "color": { "type": "string", "enum": ["yellow", "blue", "green", "pink", "white"] },
+        "order": { "type": "number" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["estId", "title", "content", "color", "order", "ownerId", "createdAt", "updatedAt"]
+    },
+    "PublicDoc": {
+      "title": "PublicDoc",
+      "description": "Public documentation guide downloadable from /documentation.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "category": { "type": "string", "maxLength": 60 },
+        "fileName": { "type": "string", "maxLength": 120 },
+        "fileType": { "type": "string", "enum": ["PDF", "DOCX", "MD", "TXT"] },
+        "fileSizeLabel": { "type": "string", "maxLength": 30 },
+        "publishedDate": { "type": "string", "maxLength": 20 },
+        "contentText": { "type": "string", "maxLength": 8000 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "category", "fileName", "fileType", "fileSizeLabel", "publishedDate", "contentText", "ownerId", "createdAt", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Support request ticket with strict PII isolation (owner or admin only).",
+      "type": "object",
+      "properties": {
+        "ticketCode": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lastName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 80 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 10000 },
+        "status": { "type": "string", "enum": ["open", "answered", "closed"] },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticketCode", "firstName", "lastName", "email", "category", "subject", "message", "status", "ownerId", "createdAt", "updatedAt"]
+    },
+    "TicketReply": {
+      "title": "TicketReply",
+      "description": "Reply message inside a support ticket.",
+      "type": "object",
+      "properties": {
+        "authorName": { "type": "string", "maxLength": 120 },
+        "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isSupport": { "type": "boolean" },
+        "body": { "type": "string", "minLength": 1, "maxLength": 5000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorName", "authorId", "isSupport", "body", "createdAt"]
+    },
+    "SeedMeta": {
+      "title": "SeedMeta",
+      "description": "Sentinel tracking initial database restoration.",
+      "type": "object",
+      "properties": {
+        "seeded": { "type": "boolean" },
+        "seededBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seeded", "seededBy", "updatedAt"]
+    },
+    "SiteConfig": {
+      "title": "SiteConfig",
+      "description": "Global site customization: logo, accent color (#152858 default), branding, nav tabs, and all page content.",
+      "type": "object",
+      "properties": {
+        "accentColor": { "type": "string", "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "logoUrl": { "type": "string", "maxLength": 200000 },
+        "siteName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "siteSubtitle": { "type": "string", "maxLength": 120 },
+        "siteVersion": { "type": "string", "maxLength": 30 },
+        "creatorName": { "type": "string", "maxLength": 100 },
+        "publicHost": { "type": "string", "maxLength": 120 },
+        "supportEmail": { "type": "string", "maxLength": 200 },
+        "footerTagline": { "type": "string", "maxLength": 160 },
+        "showFloatingSupport": { "type": "boolean" },
+        "pagesJson": { "type": "string", "maxLength": 30000 },
+        "updatedBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "accentColor", "logoUrl", "siteName", "siteSubtitle", "siteVersion",
+        "creatorName", "publicHost", "supportEmail", "footerTagline",
+        "showFloatingSupport", "pagesJson", "updatedBy", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Super Admin role markers."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private Super Admin user profiles."
+    },
+    "/establishments/{estId}": {
+      "schema": { "$ref": "#/entities/Establishment" },
+      "description": "School base records (public-safe directory metadata + counts)."
+    },
+    "/establishments/{estId}/roster/{itemId}": {
+      "schema": { "$ref": "#/entities/RosterItem" },
+      "description": "School entities (students, teachers, staff, classes, groups, subjects, rooms, materials)."
+    },
+    "/establishments/{estId}/schedule/{slotId}": {
+      "schema": { "$ref": "#/entities/ScheduleSlot" },
+      "description": "Weekly timetable course slots."
+    },
+    "/establishments/{estId}/evaluations/{evalId}": {
+      "schema": { "$ref": "#/entities/Evaluation" },
+      "description": "Evaluations and grade sheets."
+    },
+    "/establishments/{estId}/attendance/{attId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Absences, tardies, and incidents."
+    },
+    "/establishments/{estId}/homework/{hwId}": {
+      "schema": { "$ref": "#/entities/HomeworkEntry" },
+      "description": "Cahier de texte homework assignments."
+    },
+    "/establishments/{estId}/comms/{commId}": {
+      "schema": { "$ref": "#/entities/CommItem" },
+      "description": "Messages, news, polls, canteen menu, activity logs, and room reservations."
+    },
+    "/establishments/{estId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/StickyNote" },
+      "description": "Personal Pense-bête notes."
+    },
+    "/docs/{docId}": {
+      "schema": { "$ref": "#/entities/PublicDoc" },
+      "description": "Public documentation library."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Support tickets (strictly owner or admin read)."
+    },
+    "/supportTickets/{ticketId}/replies/{replyId}": {
+      "schema": { "$ref": "#/entities/TicketReply" },
+      "description": "Support ticket reply messages."
+    },
+    "/meta/{docId}": {
+      "schema": { "$ref": "#/entities/SeedMeta" },
+      "description": "Seed sentinel document."
+    },
+    "/siteConfig/{docId}": {
+      "schema": { "$ref": "#/entities/SiteConfig" },
+      "description": "Publicly readable, admin-only writable global site customization."
+    }
+  }
+}
