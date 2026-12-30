@@ -113,7 +113,10 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   siteSubtitle: 'Logiciel de Gestion scolaire',
   siteVersion: 'v5.7.0',
   creatorName: 'Timéo Bibollet',
-  publicHost: 'proedt-education.ai.studio',
+  publicHost:
+    typeof window !== 'undefined' && window.location.host
+      ? window.location.host
+      : 'ais-pre-n5xydr4h3aocyf5k3gcugt-803557337740.europe-west1.run.app',
   supportEmail: 'support.proedt@ikmail.com',
   footerTagline: 'Gestion scolaire & emplois du temps',
   showFloatingSupport: true,
@@ -223,7 +226,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
           meta: '03',
           title: 'Site établissement indépendant',
           body: 'Partagez l’URL active de votre établissement aux élèves, parents, professeurs et personnels, chacun sur son propre espace.',
-          foot: 'Ex. proedt-education.ai.studio/college-jean-moulin',
+          foot: 'Ex. ais-pre-n5xydr4h3aocyf5k3gcugt-803557337740.europe-west1.run.app/college-jean-moulin',
         },
       ],
     },

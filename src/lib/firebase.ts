@@ -27,7 +27,7 @@ export function isSiteAdminEmail(email: string | null | undefined): boolean {
 
 export const APP_LOGO_URL = '/src/assets/images/proedt_logo_1798459158830.jpg';
 export const APP_VERSION = 'v5.7.0';
-export const PUBLIC_HOST = 'proedt-education.ai.studio';
+export const PUBLIC_HOST = 'ais-pre-n5xydr4h3aocyf5k3gcugt-803557337740.europe-west1.run.app';
 
 export enum OperationType {
   CREATE = 'create',

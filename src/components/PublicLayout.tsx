@@ -219,8 +219,6 @@ export function PublicLayout({
             <span>·</span>
             <span>{siteConfig.footerTagline}</span>
             <span>·</span>
-            <span>Créateur : {siteConfig.creatorName}</span>
-            <span>·</span>
             <span className="font-mono text-[12px] text-slate-400 dark:text-slate-500">
               {siteConfig.siteVersion}
             </span>

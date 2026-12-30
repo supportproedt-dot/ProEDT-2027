@@ -60,6 +60,10 @@ export function ConsolePage() {
     siteConfig,
   } = useApp();
 
+  const activeHost =
+    typeof window !== 'undefined' && window.location.host
+      ? window.location.host
+      : siteConfig.publicHost;
   const [tab, setTab] = useState<'bases' | 'tickets' | 'personnalisation'>('bases');
   const [bases, setBases] = useState<Establishment[]>([]);
   const [loading, setLoading] = useState(false);
@@ -594,8 +598,8 @@ export function ConsolePage() {
                   </div>
                   <div>
                     <p className="text-[12.5px] text-slate-500 dark:text-slate-400">Adresse active du serveur</p>
-                    <p className="text-[14px] font-mono text-slate-800 dark:text-slate-200 mt-2 truncate">
-                      {siteConfig.publicHost}
+                    <p className="text-[14px] font-mono text-slate-800 dark:text-slate-200 mt-2 truncate" title={activeHost}>
+                      {activeHost}
                     </p>
                   </div>
                   <div className="flex sm:justify-end items-center no-print">
@@ -666,7 +670,7 @@ export function ConsolePage() {
                                 onClick={() => navigate(`/${est.slug}`)}
                                 className="font-mono text-[var(--accent-text)] hover:underline truncate max-w-full cursor-pointer"
                               >
-                                https://{siteConfig.publicHost}/{est.slug}
+                                https://{activeHost}/{est.slug}
                               </button>
                             </div>
                             <p className="mt-2.5 text-[13px] text-slate-500 dark:text-slate-400 tabular-nums">
@@ -830,7 +834,7 @@ export function ConsolePage() {
       </main>
 
       <footer className="max-w-[1600px] w-full mx-auto px-4 sm:px-6 lg:px-8 xl:px-12 pb-8 pt-2 flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-slate-500 dark:text-slate-400 no-print">
-        <span>{siteConfig.siteName} — Console Super Administrateur · Créateur : {siteConfig.creatorName}</span>
+        <span>{siteConfig.siteName} — Console Super Administrateur</span>
         <span className="font-mono text-[12px] text-slate-400 dark:text-slate-500">{siteConfig.siteVersion}</span>
       </footer>
 
