@@ -27,6 +27,15 @@ import {
 } from '../../lib/portalUtils';
 import { TimetableSection } from './TimetableSection';
 import { ManagedSelect } from './ManagedSelect';
+import { ImportExportBar } from './ImportExportBar';
+import {
+  exportCsv,
+  exportJson,
+  exportPdfTable,
+  parseCsvRecords,
+  pickField,
+  slugifyFilename,
+} from '../../lib/importExport';
 
 export function ResourcesSection({
   est,
@@ -514,8 +523,47 @@ export function ResourcesSection({
           </div>
 
           <div className="bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-            <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200">
-              Réservations enregistrées ({reservations.length})
+            <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+              <span>Réservations enregistrées ({reservations.length})</span>
+              <ImportExportBar
+                compact
+                onExportCsv={() =>
+                  exportCsv(
+                    `reservations-${est.slug}`,
+                    ['Salle', 'Date', 'Créneau', 'Classe', 'Motif', 'Auteur'],
+                    reservations.map((r) => {
+                      const m = parseCommMeta(r);
+                      return [
+                        m.roomName || r.target || '',
+                        m.slotDate || r.dateLabel || '',
+                        m.slotTime || '',
+                        m.className || '',
+                        r.body || r.title || '',
+                        r.authorName || '',
+                      ];
+                    })
+                  )
+                }
+                onExportPdf={() =>
+                  exportPdfTable({
+                    title: 'Réservations de salles',
+                    estName: est.name,
+                    headers: ['Salle', 'Date', 'Créneau', 'Classe', 'Motif', 'Auteur'],
+                    orientation: 'landscape',
+                    rows: reservations.map((r) => {
+                      const m = parseCommMeta(r);
+                      return [
+                        m.roomName || r.target || '',
+                        m.slotDate || r.dateLabel || '',
+                        m.slotTime || '',
+                        m.className || '',
+                        r.body || r.title || '',
+                        r.authorName || '',
+                      ];
+                    }),
+                  })
+                }
+              />
             </div>
             {reservations.length === 0 ? (
               <div className="p-8 text-center text-sm text-slate-500">
@@ -579,6 +627,147 @@ export function ResourcesSection({
                 className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
               />
             </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <ImportExportBar
+                compact
+                canImport={canManageRoster}
+                importAccept=".csv,.json"
+                onExportCsv={() => {
+                  const activeItems = roster.filter((r) => {
+                    if (subTab === 'classes') return r.kind === 'class' || r.kind === 'group';
+                    if (subTab === 'eleves') return r.kind === 'student';
+                    if (subTab === 'equipes') return r.kind === 'teacher' || r.kind === 'staff';
+                    if (subTab === 'salles') return r.kind === 'room';
+                    if (subTab === 'matieres') return r.kind === 'subject' || r.kind === 'material';
+                    return false;
+                  });
+                  exportCsv(
+                    `${slugifyFilename(subTab)}-${est.slug}`,
+                    ['Nom', 'Type', 'Code', 'Classe', 'Capacité', 'Salle par défaut', 'Date naissance', 'Détail'],
+                    activeItems.map((it) => [
+                      it.name,
+                      it.kind,
+                      it.code || '',
+                      it.className || '',
+                      it.capacity ?? '',
+                      it.defaultRoom || '',
+                      it.birthDate || '',
+                      it.detail || '',
+                    ])
+                  );
+                }}
+                onExportPdf={() => {
+                  const activeItems = roster.filter((r) => {
+                    if (subTab === 'classes') return r.kind === 'class' || r.kind === 'group';
+                    if (subTab === 'eleves') return r.kind === 'student';
+                    if (subTab === 'equipes') return r.kind === 'teacher' || r.kind === 'staff';
+                    if (subTab === 'salles') return r.kind === 'room';
+                    if (subTab === 'matieres') return r.kind === 'subject' || r.kind === 'material';
+                    return false;
+                  });
+                  exportPdfTable({
+                    title: `Liste — ${subTab.charAt(0).toUpperCase() + subTab.slice(1)}`,
+                    estName: est.name,
+                    headers: ['Nom', 'Type', 'Code', 'Classe', 'Capacité', 'Salle', 'Détail'],
+                    rows: activeItems.map((it) => [
+                      it.name,
+                      it.kind,
+                      it.code || '',
+                      it.className || '',
+                      it.capacity ?? '',
+                      it.defaultRoom || '',
+                      it.detail || '',
+                    ]),
+                  });
+                }}
+                onExportJson={() => {
+                  const activeItems = roster.filter((r) => {
+                    if (subTab === 'classes') return r.kind === 'class' || r.kind === 'group';
+                    if (subTab === 'eleves') return r.kind === 'student';
+                    if (subTab === 'equipes') return r.kind === 'teacher' || r.kind === 'staff';
+                    if (subTab === 'salles') return r.kind === 'room';
+                    if (subTab === 'matieres') return r.kind === 'subject' || r.kind === 'material';
+                    return false;
+                  });
+                  exportJson(`${slugifyFilename(subTab)}-${est.slug}`, activeItems);
+                }}
+                onDownloadTemplate={() => {
+                  const sample =
+                    subTab === 'eleves'
+                      ? [['DUPONT Léa', 'student', 'E001', '6ème A', '', '', '2014-05-12', '']]
+                      : subTab === 'equipes'
+                        ? [['Jean-Luc Martin', 'teacher', 'P001', '', '', 'Salle 101', '', 'Mathématiques']]
+                        : subTab === 'salles'
+                          ? [['Salle 101', 'room', 'S101', '', '30', '', '', 'Bâtiment A']]
+                          : subTab === 'matieres'
+                            ? [['Mathématiques', 'subject', 'MAT', '', '', 'Salle 101', '', '']]
+                            : [['6ème A', 'class', '6A', '', '28', '', '', '']];
+                  exportCsv(
+                    `modele-${slugifyFilename(subTab)}`,
+                    ['Nom', 'Type', 'Code', 'Classe', 'Capacité', 'Salle par défaut', 'Date naissance', 'Détail'],
+                    sample
+                  );
+                }}
+                onImportFile={async (text, file) => {
+                  const defaultKind: RosterKind =
+                    subTab === 'classes'
+                      ? 'class'
+                      : subTab === 'eleves'
+                        ? 'student'
+                        : subTab === 'equipes'
+                          ? 'teacher'
+                          : subTab === 'salles'
+                            ? 'room'
+                            : 'subject';
+                  let imported = 0;
+                  if (file.name.toLowerCase().endsWith('.json')) {
+                    const parsed = JSON.parse(text) as Array<Partial<RosterItem>>;
+                    if (!Array.isArray(parsed)) throw new Error('Le fichier JSON doit contenir un tableau.');
+                    for (const row of parsed) {
+                      const nm = String(row.name || '').trim();
+                      if (!nm) continue;
+                      await onSaveRoster(
+                        {
+                          kind: (row.kind as RosterKind) || defaultKind,
+                          name: nm,
+                          code: row.code || '',
+                          className: row.className || '',
+                          capacity: Number(row.capacity) || 0,
+                          defaultRoom: row.defaultRoom || '',
+                          birthDate: row.birthDate || '',
+                          detail: row.detail || '',
+                        },
+                        false
+                      );
+                      imported++;
+                    }
+                  } else {
+                    const { records } = parseCsvRecords(text);
+                    for (const rec of records) {
+                      const nm = pickField(rec, ['nom', 'name', 'libelle', 'intitule', 'eleve']);
+                      if (!nm) continue;
+                      const kindRaw = pickField(rec, ['type', 'kind']) as RosterKind;
+                      const validKinds: RosterKind[] = ['class', 'group', 'student', 'teacher', 'staff', 'room', 'subject', 'material'];
+                      await onSaveRoster(
+                        {
+                          kind: validKinds.includes(kindRaw) ? kindRaw : defaultKind,
+                          name: nm,
+                          code: pickField(rec, ['code', 'id']),
+                          className: pickField(rec, ['classe', 'class', 'classname']),
+                          capacity: Number(pickField(rec, ['capacite', 'capacity', 'places'])) || 0,
+                          defaultRoom: pickField(rec, ['sallepardefaut', 'salle', 'defaultroom', 'room']),
+                          birthDate: pickField(rec, ['datenaissance', 'naissance', 'birthdate']),
+                          detail: pickField(rec, ['detail', 'precision', 'discipline', 'localisation', 'note']),
+                        },
+                        false
+                      );
+                      imported++;
+                    }
+                  }
+                  if (imported === 0) throw new Error('Aucune ligne valide trouvée.');
+                  return `${imported} fiche${imported > 1 ? 's' : ''} importée${imported > 1 ? 's' : ''}.`;
+                }}
+              />
             {canManageRoster && (
               <div className="flex flex-wrap gap-2">
                 {subTab === 'classes' && (
@@ -664,6 +853,7 @@ export function ResourcesSection({
                 )}
               </div>
             )}
+            </div>
           </div>
 
           {subTab === 'classes' &&

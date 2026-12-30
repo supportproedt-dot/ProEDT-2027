@@ -38,6 +38,14 @@ import {
   timeToMinutes,
 } from '../../lib/portalUtils';
 import { ManagedSelect } from './ManagedSelect';
+import { ImportExportBar } from './ImportExportBar';
+import {
+  exportCsv,
+  exportPdfTable,
+  parseCsvRecords,
+  pickField,
+  slugifyFilename,
+} from '../../lib/importExport';
 
 export { CommsSection } from './CommsSection';
 export { SettingsSection } from './SettingsSection';
@@ -238,6 +246,85 @@ export function GradesSection({
             ))}
             {canEdit && <option value="__new__">+ Nouvelle évaluation…</option>}
           </select>
+
+          {(creatingNew || selectedEvalId) && (
+            <ImportExportBar
+              compact
+              canImport={canEdit}
+              importAccept=".csv"
+              onExportCsv={() =>
+                exportCsv(
+                  `notes-${slugifyFilename(selectedClass)}-${slugifyFilename(evTitle || 'evaluation')}`,
+                  ['Élève', 'Classe', 'Matière', 'Évaluation', 'Note', 'Sur', 'Coef', 'Statut', 'Commentaire'],
+                  scoreRows.map((r) => [
+                    r.studentName,
+                    selectedClass,
+                    evSubject,
+                    evTitle || 'Évaluation',
+                    r.score ?? '',
+                    evMax,
+                    evCoef,
+                    GRADE_STATUS_LABELS[r.status || 'note'],
+                    r.comment || '',
+                  ])
+                )
+              }
+              onExportPdf={() =>
+                exportPdfTable({
+                  title: `${evTitle || 'Évaluation'} — Classe ${selectedClass}`,
+                  subtitle: `${evSubject} · ${evPeriod} · Coef ${evCoef} · Sur ${evMax} · Moyenne : ${stats.average.toFixed(2)}/${evMax}`,
+                  headers: ['Élève', 'Note', 'Statut', 'Commentaire'],
+                  rows: scoreRows.map((r) => [
+                    r.studentName,
+                    r.score !== null && r.score !== undefined ? `${r.score}/${evMax}` : '—',
+                    GRADE_STATUS_LABELS[r.status || 'note'],
+                    r.comment || '',
+                  ]),
+                })
+              }
+              onDownloadTemplate={() =>
+                exportCsv(
+                  `modele-notes-${slugifyFilename(selectedClass)}`,
+                  ['Élève', 'Note', 'Statut', 'Commentaire'],
+                  scoreRows.length > 0
+                    ? scoreRows.map((r) => [r.studentName, '', 'note', ''])
+                    : [['DUPONT Léa', '15.5', 'note', 'Très bien']]
+                )
+              }
+              onImportFile={async (text) => {
+                const { records } = parseCsvRecords(text);
+                if (records.length === 0) throw new Error('Aucune ligne trouvée.');
+                const nextRows = [...scoreRows];
+                let matched = 0;
+                for (const rec of records) {
+                  const name = pickField(rec, ['eleve', 'nom', 'student', 'studentname']);
+                  if (!name) continue;
+                  const idx = nextRows.findIndex(
+                    (row) => row.studentName.toLowerCase() === name.toLowerCase()
+                  );
+                  if (idx === -1) continue;
+                  const rawScore = pickField(rec, ['note', 'score']).replace(',', '.');
+                  const rawStatus = pickField(rec, ['statut', 'status']).toLowerCase();
+                  let status: GradeStatus = 'note';
+                  if (rawStatus.startsWith('abs')) status = 'ABS';
+                  else if (rawStatus.startsWith('disp')) status = 'DISP';
+                  else if (rawStatus.includes('rend')) status = 'N.rend';
+                  else if (rawStatus.startsWith('n.') || rawStatus.startsWith('nn') || rawStatus.includes('non')) status = 'N.not';
+                  else if (rawStatus.startsWith('ex')) status = 'EX';
+                  const parsedScore = rawScore !== '' && !Number.isNaN(Number(rawScore)) ? Number(rawScore) : null;
+                  nextRows[idx] = {
+                    ...nextRows[idx],
+                    status,
+                    score: status === 'note' ? parsedScore : null,
+                    comment: pickField(rec, ['commentaire', 'comment', 'appreciation']) || nextRows[idx].comment || '',
+                  };
+                  matched++;
+                }
+                setScoreRows(nextRows);
+                return `${matched} note${matched > 1 ? 's' : ''} importée${matched > 1 ? 's' : ''} (pensez à enregistrer).`;
+              }}
+            />
+          )}
 
           {canEdit && (
             <button
@@ -1007,9 +1094,47 @@ export function SchoolLifeSection({
       <div className="bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-bold">Historique des signalements ({attendance.length})</span>
-          <span className="font-mono text-slate-500">
-            Cumul retards : <strong>{totalLateMinutes} min</strong>
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-mono text-slate-500">
+              Cumul retards : <strong>{totalLateMinutes} min</strong>
+            </span>
+            <ImportExportBar
+              compact
+              onExportCsv={() =>
+                exportCsv(
+                  'vie-scolaire-signalements',
+                  ['Élève', 'Classe', 'Type', 'Date', 'Créneau', 'Minutes retard', 'Détail / Observation', 'Justifié'],
+                  attendance.map((rec) => [
+                    rec.studentName,
+                    rec.className,
+                    rec.type,
+                    rec.date,
+                    rec.slot,
+                    rec.minutesLate ?? '',
+                    rec.reason || rec.observation || '',
+                    rec.justified ? 'Oui' : 'Non',
+                  ])
+                )
+              }
+              onExportPdf={() =>
+                exportPdfTable({
+                  title: 'Vie scolaire — Historique des signalements',
+                  subtitle: `Total : ${attendance.length} · Cumul retards : ${totalLateMinutes} min`,
+                  orientation: 'landscape',
+                  headers: ['Élève', 'Classe', 'Type', 'Date', 'Créneau', 'Détail / Observation', 'Justifié'],
+                  rows: attendance.map((rec) => [
+                    rec.studentName,
+                    rec.className,
+                    rec.type,
+                    rec.date,
+                    rec.slot,
+                    rec.reason || rec.observation || '',
+                    rec.justified ? 'Oui' : 'Non',
+                  ]),
+                })
+              }
+            />
+          </div>
         </div>
         {attendance.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500">

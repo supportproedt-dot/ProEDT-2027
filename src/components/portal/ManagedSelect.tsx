@@ -16,6 +16,14 @@ import {
   DEFAULT_CUSTOM_LISTS,
   getDropdownOptions,
 } from '../../lib/portalUtils';
+import {
+  exportCsv,
+  exportPdfTable,
+  exportTxtLines,
+  parseListFile,
+  slugifyFilename,
+} from '../../lib/importExport';
+import { ImportExportBar } from './ImportExportBar';
 
 interface ListManagerContextValue {
   settings: EstablishmentSettings;
@@ -240,16 +248,57 @@ export function ListEditorInline({
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">{meta.label}</h3>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">{meta.description}</p>
         </div>
-        {DEFAULT_CUSTOM_LISTS[listKey].length > 0 && (
-          <button
-            type="button"
-            onClick={() => onChange([...DEFAULT_CUSTOM_LISTS[listKey]])}
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-[var(--accent-text)] cursor-pointer"
-          >
-            <RotateCcw className="w-3 h-3" />
-            Valeurs par défaut
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <ImportExportBar
+            compact
+            canImport
+            importAccept=".csv,.txt"
+            onExportCsv={() =>
+              exportCsv(
+                `liste-${slugifyFilename(meta.label)}`,
+                ['Valeur'],
+                [...rosterItems, ...items].map((v) => [v])
+              )
+            }
+            onExportPdf={() =>
+              exportPdfTable({
+                title: `Liste — ${meta.label}`,
+                subtitle: meta.description,
+                headers: ['Valeur'],
+                rows: [...rosterItems, ...items].map((v) => [v]),
+              })
+            }
+            onDownloadTemplate={() =>
+              exportTxtLines(`modele-${slugifyFilename(meta.label)}.txt`, [meta.placeholder.replace(/^Ex\.\s*/i, '')])
+            }
+            onImportFile={async (text) => {
+              const parsed = parseListFile(text);
+              if (parsed.length === 0) throw new Error('Aucune entrée trouvée dans le fichier.');
+              const seen = new Set(items.map((x) => x.toLowerCase()));
+              const merged = [...items];
+              let added = 0;
+              for (const p of parsed) {
+                if (!seen.has(p.toLowerCase())) {
+                  seen.add(p.toLowerCase());
+                  merged.push(p);
+                  added++;
+                }
+              }
+              onChange(merged);
+              return `${added} entrée${added > 1 ? 's' : ''} ajoutée${added > 1 ? 's' : ''}.`;
+            }}
+          />
+          {DEFAULT_CUSTOM_LISTS[listKey].length > 0 && (
+            <button
+              type="button"
+              onClick={() => onChange([...DEFAULT_CUSTOM_LISTS[listKey]])}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-[var(--accent-text)] cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Défaut
+            </button>
+          )}
+        </div>
       </div>
 
       {rosterItems.length > 0 && (

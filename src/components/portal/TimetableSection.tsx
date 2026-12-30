@@ -45,6 +45,13 @@ import {
   timeToMinutes,
 } from '../../lib/portalUtils';
 import { ManagedSelect } from './ManagedSelect';
+import { ImportExportBar } from './ImportExportBar';
+import {
+  exportCsv,
+  exportJson,
+  parseCsvRecords,
+  pickField,
+} from '../../lib/importExport';
 
 type FilterMode = 'class' | 'teacher' | 'room' | 'all';
 
@@ -960,8 +967,110 @@ export function TimetableSection({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
-              Imprimer (1 page)
+              Imprimer / PDF
             </button>
+
+            <ImportExportBar
+              compact
+              canImport={canEditEdt}
+              importAccept=".csv,.json"
+              onExportCsv={() =>
+                exportCsv(
+                  `edt-${est.slug}`,
+                  ['Jour', 'Début', 'Fin', 'Fréquence', 'Matière', 'Classe', 'Professeur', 'Salle', 'Exceptionnel', 'Date exceptionnelle', 'Note'],
+                  filteredSlots.map((s) => [
+                    s.day,
+                    s.startTime,
+                    s.endTime,
+                    s.weekType || 'AB',
+                    s.subject,
+                    s.className,
+                    s.teacherName,
+                    s.roomName,
+                    s.isExceptional ? 'oui' : 'non',
+                    s.exceptionDate || '',
+                    s.note || '',
+                  ])
+                )
+              }
+              onExportJson={() => exportJson(`edt-${est.slug}`, filteredSlots)}
+              onDownloadTemplate={() =>
+                exportCsv(
+                  'modele-edt',
+                  ['Jour', 'Début', 'Fin', 'Fréquence', 'Matière', 'Classe', 'Professeur', 'Salle', 'Exceptionnel', 'Date exceptionnelle', 'Note'],
+                  [['Lundi', '08:00', '08:55', 'AB', 'Mathématiques', '6ème A', 'Jean-Luc Martin', 'Salle 101', 'non', '', '']]
+                )
+              }
+              onImportFile={async (text, file) => {
+                let count = 0;
+                const validDays: SchoolDay[] = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi'];
+                if (file.name.toLowerCase().endsWith('.json')) {
+                  const arr = JSON.parse(text) as Array<Partial<ScheduleSlot>>;
+                  if (!Array.isArray(arr)) throw new Error('Le JSON doit être un tableau de cours.');
+                  for (const s of arr) {
+                    if (!s.subject || !s.className) continue;
+                    await onSaveSlot(
+                      {
+                        day: validDays.includes(s.day as SchoolDay) ? (s.day as SchoolDay) : 'Lundi',
+                        startTime: s.startTime || '08:00',
+                        endTime: s.endTime || '08:55',
+                        subject: s.subject,
+                        className: s.className,
+                        teacherName: s.teacherName || 'À définir',
+                        roomName: s.roomName || '',
+                        status: 'normal',
+                        weekType: (s.weekType as WeekType) || 'AB',
+                        isExceptional: Boolean(s.isExceptional),
+                        exceptionDate: s.exceptionDate,
+                        cancelledDates: [],
+                        color: s.color || '',
+                        note: s.note || '',
+                        replacementTeacher: '',
+                        replacementRoom: '',
+                      },
+                      false
+                    );
+                    count++;
+                  }
+                } else {
+                  const { records } = parseCsvRecords(text);
+                  for (const r of records) {
+                    const subject = pickField(r, ['matiere', 'subject']);
+                    const className = pickField(r, ['classe', 'class', 'classname']);
+                    if (!subject || !className) continue;
+                    const dayRaw = pickField(r, ['jour', 'day']);
+                    const day = validDays.find((d) => d.toLowerCase() === dayRaw.toLowerCase()) || 'Lundi';
+                    const wtRaw = pickField(r, ['frequence', 'semaine', 'weektype']).toUpperCase();
+                    const wt: WeekType = wtRaw === 'A' || wtRaw === 'B' ? wtRaw : 'AB';
+                    const excRaw = pickField(r, ['exceptionnel', 'isexceptional']).toLowerCase();
+                    await onSaveSlot(
+                      {
+                        day,
+                        startTime: pickField(r, ['debut', 'start', 'starttime']) || '08:00',
+                        endTime: pickField(r, ['fin', 'end', 'endtime']) || '08:55',
+                        subject,
+                        className,
+                        teacherName: pickField(r, ['professeur', 'prof', 'teacher', 'teachername']) || 'À définir',
+                        roomName: pickField(r, ['salle', 'room', 'roomname']),
+                        status: 'normal',
+                        weekType: wt,
+                        isExceptional: excRaw === 'oui' || excRaw === 'true' || excRaw === '1',
+                        exceptionDate: pickField(r, ['dateexceptionnelle', 'exceptiondate']) || undefined,
+                        cancelledDates: [],
+                        color: subjectColorMap.get(subject.toLowerCase()) || '',
+                        note: pickField(r, ['note', 'commentaire']),
+                        replacementTeacher: '',
+                        replacementRoom: '',
+                      },
+                      false
+                    );
+                    count++;
+                  }
+                }
+                if (count === 0) throw new Error('Aucun cours valide trouvé.');
+                return `${count} cours importé${count > 1 ? 's' : ''}.`;
+              }}
+            />
 
             {canEditEdt && (
               <button

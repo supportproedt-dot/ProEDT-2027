@@ -19,8 +19,10 @@ import type {
   UserSpaceRole,
 } from '../../types/proedt';
 import { USER_ROLE_LABELS } from '../../types/proedt';
-import { CUSTOM_LIST_META, DEFAULT_CUSTOM_LISTS } from '../../lib/portalUtils';
+import { CUSTOM_LIST_META, DEFAULT_CUSTOM_LISTS, mergeEstablishmentSettings } from '../../lib/portalUtils';
 import { ListEditorInline } from './ManagedSelect';
+import { ImportExportBar } from './ImportExportBar';
+import { exportCsv, exportPdfTable } from '../../lib/importExport';
 
 const ACCENT_PRESETS = ['#152858', '#0F4C5C', '#1D4E3E', '#5B2A4A', '#334155'];
 const ALL_LIST_KEYS: CustomListKey[] = [
@@ -744,14 +746,49 @@ export function SettingsSection({
         )}
 
         <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onExportJson}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Exporter la base (JSON)
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onExportJson}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Exporter la base (JSON)
+            </button>
+            <ImportExportBar
+              canImport
+              importAccept=".json"
+              onExportCsv={() => {
+                const rows: string[][] = [];
+                ALL_LIST_KEYS.forEach((lk) => {
+                  const vals = draft.customLists?.[lk] ?? DEFAULT_CUSTOM_LISTS[lk];
+                  vals.forEach((v) => rows.push([CUSTOM_LIST_META[lk].label, v]));
+                });
+                exportCsv(`toutes-listes-${est.slug}`, ['Liste', 'Valeur'], rows);
+              }}
+              onExportPdf={() => {
+                const rows: string[][] = [];
+                ALL_LIST_KEYS.forEach((lk) => {
+                  const vals = draft.customLists?.[lk] ?? DEFAULT_CUSTOM_LISTS[lk];
+                  vals.forEach((v) => rows.push([CUSTOM_LIST_META[lk].label, v]));
+                });
+                exportPdfTable({
+                  title: 'Toutes les listes déroulantes',
+                  estName: est.name,
+                  headers: ['Liste', 'Valeur'],
+                  rows,
+                });
+              }}
+              onImportFile={async (text) => {
+                const parsed = JSON.parse(text) as { settings?: Partial<EstablishmentSettings> } & Partial<EstablishmentSettings>;
+                const candidate = parsed.settings || parsed;
+                const merged = mergeEstablishmentSettings(candidate);
+                setDraft(merged);
+                await onSaveSettings(merged);
+                return 'Paramètres et listes importés.';
+              }}
+            />
+          </div>
           <button
             type="submit"
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
