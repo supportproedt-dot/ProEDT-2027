@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Clock,
   Download,
+  ListChecks,
   Palette,
   Plus,
   Save,
@@ -10,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type {
+  CustomListKey,
   Establishment,
   EstablishmentSettings,
   RosterItem,
@@ -17,12 +19,26 @@ import type {
   UserSpaceRole,
 } from '../../types/proedt';
 import { USER_ROLE_LABELS } from '../../types/proedt';
+import { CUSTOM_LIST_META, DEFAULT_CUSTOM_LISTS } from '../../lib/portalUtils';
+import { ListEditorInline } from './ManagedSelect';
 
 const ACCENT_PRESETS = ['#152858', '#0F4C5C', '#1D4E3E', '#5B2A4A', '#334155'];
+const ALL_LIST_KEYS: CustomListKey[] = [
+  'classes',
+  'subjects',
+  'rooms',
+  'teachers',
+  'periods',
+  'publishTargets',
+  'recipientGroups',
+  'reservationReasons',
+  'observations',
+];
 
 export function SettingsSection({
   est,
   settings,
+  roster = [],
   rooms,
   activeRole,
   canEditAdmin,
@@ -34,6 +50,7 @@ export function SettingsSection({
 }: {
   est: Establishment;
   settings: EstablishmentSettings;
+  roster?: RosterItem[];
   rooms: RosterItem[];
   activeRole: UserSpaceRole;
   canEditAdmin: boolean;
@@ -48,7 +65,8 @@ export function SettingsSection({
   onExportJson: () => void;
 }) {
   const isAdmin = canEditAdmin && activeRole === 'admin';
-  const [section, setSection] = useState<'identite' | 'horaires' | 'droits' | 'modules'>('identite');
+  const [section, setSection] = useState<'identite' | 'horaires' | 'listes' | 'droits' | 'modules'>('identite');
+  const [activeListKey, setActiveListKey] = useState<CustomListKey>('classes');
 
   // Admin: Establishment meta
   const [name, setName] = useState(est.name);
@@ -247,6 +265,7 @@ export function SettingsSection({
           {[
             { id: 'identite', label: 'Identité & Site', icon: Palette },
             { id: 'horaires', label: 'Horaires EDT & Appel', icon: Clock },
+            { id: 'listes', label: 'Listes déroulantes', icon: ListChecks },
             { id: 'droits', label: 'Droits & Salles élèves', icon: Shield },
             { id: 'modules', label: 'Modules', icon: SlidersHorizontal },
           ].map((t) => {
@@ -675,6 +694,52 @@ export function SettingsSection({
                 <span>{m.label}</span>
               </label>
             ))}
+          </div>
+        )}
+
+        {section === 'listes' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-1.5">
+              {ALL_LIST_KEYS.map((lk) => (
+                <button
+                  key={lk}
+                  type="button"
+                  onClick={() => setActiveListKey(lk)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer ${
+                    activeListKey === lk
+                      ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {CUSTOM_LIST_META[lk].label}
+                </button>
+              ))}
+            </div>
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+              <ListEditorInline
+                listKey={activeListKey}
+                items={
+                  draft.customLists?.[activeListKey] ?? DEFAULT_CUSTOM_LISTS[activeListKey]
+                }
+                rosterItems={
+                  CUSTOM_LIST_META[activeListKey].mergesRoster
+                    ? roster
+                        .filter((r) => r.kind === CUSTOM_LIST_META[activeListKey].mergesRoster)
+                        .map((r) => r.name)
+                    : []
+                }
+                onChange={(nextItems) =>
+                  setDraft({
+                    ...draft,
+                    customLists: {
+                      ...DEFAULT_CUSTOM_LISTS,
+                      ...(draft.customLists || {}),
+                      [activeListKey]: nextItems,
+                    },
+                  })
+                }
+              />
+            </div>
           </div>
         )}
 

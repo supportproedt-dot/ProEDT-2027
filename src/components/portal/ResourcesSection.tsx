@@ -26,6 +26,7 @@ import {
   parseCommMeta,
 } from '../../lib/portalUtils';
 import { TimetableSection } from './TimetableSection';
+import { ManagedSelect } from './ManagedSelect';
 
 export function ResourcesSection({
   est,
@@ -490,12 +491,14 @@ export function ResourcesSection({
                 )}
 
                 <div className="flex flex-col sm:flex-row gap-3">
-                  <input
+                  <ManagedSelect
+                    listKey="reservationReasons"
                     required
                     value={resReason}
-                    onChange={(e) => setResReason(e.target.value)}
-                    placeholder="Motif de réservation (ex. Travail de groupe, réunion, soutien…)"
-                    className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                    onChange={(val) => setResReason(val)}
+                    emptyLabel="— Sélectionner un motif —"
+                    wrapperClassName="flex-1"
+                    className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
                   />
                   <button
                     type="submit"
@@ -755,18 +758,13 @@ export function ResourcesSection({
             {(editItem.kind === 'student' || editItem.kind === 'group') && (
               <div>
                 <label className="block text-[11px] font-medium mb-1">Classe</label>
-                <input
-                  list="proedt-roster-classes"
+                <ManagedSelect
+                  listKey="classes"
                   value={editItem.className || ''}
-                  onChange={(e) => setEditItem({ ...editItem, className: e.target.value })}
-                  placeholder="6ème A"
-                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
+                  onChange={(val) => setEditItem({ ...editItem, className: val })}
+                  emptyLabel="— Sélectionner une classe —"
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
                 />
-                <datalist id="proedt-roster-classes">
-                  {classes.map((c) => (
-                    <option key={c.id} value={c.name} />
-                  ))}
-                </datalist>
               </div>
             )}
 
@@ -789,18 +787,13 @@ export function ResourcesSection({
                 <label className="block text-[11px] font-medium mb-1">
                   Salle attribuée automatiquement
                 </label>
-                <input
-                  list="proedt-roster-rooms"
+                <ManagedSelect
+                  listKey="rooms"
                   value={editItem.defaultRoom || ''}
-                  onChange={(e) => setEditItem({ ...editItem, defaultRoom: e.target.value })}
-                  placeholder="Ex. Salle 204"
-                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
+                  onChange={(val) => setEditItem({ ...editItem, defaultRoom: val })}
+                  emptyLabel="— Aucune salle attribuée —"
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
                 />
-                <datalist id="proedt-roster-rooms">
-                  {rooms.map((r) => (
-                    <option key={r.id} value={r.name} />
-                  ))}
-                </datalist>
               </div>
             )}
 
@@ -821,18 +814,13 @@ export function ResourcesSection({
                   <label className="block text-[11px] font-medium mb-1">
                     Salle associée (attribuée automatiquement sur l’EDT)
                   </label>
-                  <input
-                    list="proedt-subject-rooms"
+                  <ManagedSelect
+                    listKey="rooms"
                     value={editItem.defaultRoom || ''}
-                    onChange={(e) => setEditItem({ ...editItem, defaultRoom: e.target.value })}
-                    placeholder="Ex. Labo SVT, Salle 102…"
-                    className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
+                    onChange={(val) => setEditItem({ ...editItem, defaultRoom: val })}
+                    emptyLabel="— Aucune salle associée —"
+                    className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
                   />
-                  <datalist id="proedt-subject-rooms">
-                    {rooms.map((r) => (
-                      <option key={r.id} value={r.name} />
-                    ))}
-                  </datalist>
                 </div>
                 <div className="flex items-center gap-3">
                   <label className="text-[11px] font-medium">Couleur sur l’EDT</label>

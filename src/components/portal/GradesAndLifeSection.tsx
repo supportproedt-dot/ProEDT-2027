@@ -37,6 +37,7 @@ import {
   splitPersonName,
   timeToMinutes,
 } from '../../lib/portalUtils';
+import { ManagedSelect } from './ManagedSelect';
 
 export { CommsSection } from './CommsSection';
 export { SettingsSection } from './SettingsSection';
@@ -308,31 +309,23 @@ export function GradesSection({
               </div>
               <div>
                 <label className="block text-[11px] font-medium mb-1">Matière</label>
-                <input
+                <ManagedSelect
+                  listKey="subjects"
                   disabled={!canEdit}
-                  list="proedt-eval-subjects"
                   value={evSubject}
-                  onChange={(e) => setEvSubject(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs disabled:opacity-60"
+                  onChange={(val) => setEvSubject(val)}
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs disabled:opacity-60"
                 />
-                <datalist id="proedt-eval-subjects">
-                  {subjects.map((s) => (
-                    <option key={s.id} value={s.name} />
-                  ))}
-                </datalist>
               </div>
               <div>
                 <label className="block text-[11px] font-medium mb-1">Période</label>
-                <select
+                <ManagedSelect
+                  listKey="periods"
                   disabled={!canEdit}
                   value={evPeriod}
-                  onChange={(e) => setEvPeriod(e.target.value as AcademicPeriod)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs disabled:opacity-60"
-                >
-                  <option value="Trimestre 1">Trimestre 1</option>
-                  <option value="Trimestre 2">Trimestre 2</option>
-                  <option value="Trimestre 3">Trimestre 3</option>
-                </select>
+                  onChange={(val) => setEvPeriod(val as AcademicPeriod)}
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs disabled:opacity-60"
+                />
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
@@ -990,13 +983,14 @@ export function SchoolLifeSection({
                             ))}
                           </div>
                         </td>
-                        <td className="py-2 px-3 min-w-[160px]">
-                          <input
+                        <td className="py-2 px-3 min-w-[200px]">
+                          <ManagedSelect
+                            listKey="observations"
                             disabled={!canEdit}
                             value={row.observation}
-                            onChange={(e) => updateDraft(idx, { observation: e.target.value })}
-                            placeholder="Observation…"
-                            className="w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F161E]"
+                            onChange={(val) => updateDraft(idx, { observation: val })}
+                            emptyLabel="— Aucune —"
+                            className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs disabled:opacity-60"
                           />
                         </td>
                       </tr>
@@ -1150,23 +1144,19 @@ export function HomeworkSection({
               placeholder="Titre du devoir *"
               className="sm:col-span-2 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
             />
-            <input
+            <ManagedSelect
+              listKey="subjects"
               value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-              placeholder="Matière"
+              onChange={(val) => setSubject(val)}
               className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
             />
-            <select
+            <ManagedSelect
+              listKey="classes"
               value={className}
-              onChange={(e) => setClassName(e.target.value)}
+              onChange={(val) => setClassName(val)}
+              extraOptions={classes.length ? [] : ['6ème A']}
               className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
-            >
-              {(classes.length ? classes.map((c) => c.name) : ['6ème A']).map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
+            />
           </div>
           <div className="flex flex-col sm:flex-row gap-3">
             <input

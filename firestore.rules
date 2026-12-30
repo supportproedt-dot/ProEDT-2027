@@ -227,7 +227,7 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
         && data.subject is string && data.subject.size() <= 100
         && data.className is string && data.className.size() <= 60
-        && data.period in ['Trimestre 1', 'Trimestre 2', 'Trimestre 3']
+        && data.period is string && data.period.size() >= 1 && data.period.size() <= 40
         && data.date is string && data.date.size() <= 20
         && data.coefficient is number && data.coefficient >= 0.5 && data.coefficient <= 20
         && data.maxScore is number && data.maxScore >= 1 && data.maxScore <= 100

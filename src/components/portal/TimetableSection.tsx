@@ -44,6 +44,7 @@ import {
   shiftIsoDate,
   timeToMinutes,
 } from '../../lib/portalUtils';
+import { ManagedSelect } from './ManagedSelect';
 
 type FilterMode = 'class' | 'teacher' | 'room' | 'all';
 
@@ -1616,7 +1617,7 @@ export function TimetableSection({
               </div>
               <div>
                 <label className="block text-[11px] font-medium mb-1">Début</label>
-                <input
+                <select
                   value={slotModal.startTime || ''}
                   onChange={(e) => {
                     const start = e.target.value;
@@ -1634,32 +1635,49 @@ export function TimetableSection({
                     const picked = applySmartRoom(next);
                     setSlotModal({ ...next, roomName: picked });
                   }}
-                  list="proedt-starts"
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
-                />
-                <datalist id="proedt-starts">
-                  {timeSlots.map((ts) => (
-                    <option key={ts.id} value={ts.start} />
-                  ))}
-                </datalist>
+                >
+                  {Array.from(
+                    new Set([
+                      ...timeSlots.map((ts) => ts.start),
+                      ...(slotModal.startTime ? [slotModal.startTime] : []),
+                    ])
+                  )
+                    .sort()
+                    .map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                </select>
               </div>
               <div>
                 <label className="block text-[11px] font-medium mb-1">Fin</label>
-                <input
+                <select
                   value={slotModal.endTime || ''}
                   onChange={(e) => {
                     const next = { ...slotModal, endTime: e.target.value };
                     const picked = applySmartRoom(next);
                     setSlotModal({ ...next, roomName: picked });
                   }}
-                  list="proedt-ends"
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
-                />
-                <datalist id="proedt-ends">
-                  {timeSlots.map((ts) => (
-                    <option key={ts.id} value={ts.end} />
-                  ))}
-                </datalist>
+                >
+                  {Array.from(
+                    new Set([
+                      ...timeSlots.map((ts) => ts.end),
+                      ...DURATION_PRESETS.map((p) =>
+                        minutesToTime(timeToMinutes(slotModal.startTime || '08:00') + p.minutes)
+                      ),
+                      ...(slotModal.endTime ? [slotModal.endTime] : []),
+                    ])
+                  )
+                    .sort()
+                    .map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                </select>
               </div>
               <div>
                 <label className="block text-[11px] font-medium mb-1">Fréquence</label>
@@ -1718,12 +1736,11 @@ export function TimetableSection({
                 <label className="block text-[11px] font-medium mb-1">
                   Matière * (attribue la salle associée)
                 </label>
-                <input
+                <ManagedSelect
+                  listKey="subjects"
                   required
-                  list="proedt-subjects"
                   value={slotModal.subject || ''}
-                  onChange={(e) => {
-                    const subj = e.target.value;
+                  onChange={(subj) => {
                     const c = subjectColorMap.get(subj.toLowerCase());
                     const next = {
                       ...slotModal,
@@ -1733,57 +1750,41 @@ export function TimetableSection({
                     const picked = applySmartRoom(next);
                     setSlotModal({ ...next, roomName: picked });
                   }}
-                  placeholder="Mathématiques"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                  emptyLabel="— Sélectionner une matière —"
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
                 />
-                <datalist id="proedt-subjects">
-                  {subjects.map((s) => (
-                    <option key={s.id} value={s.name} />
-                  ))}
-                </datalist>
               </div>
               <div>
                 <label className="block text-[11px] font-medium mb-1">Classe *</label>
-                <input
+                <ManagedSelect
+                  listKey="classes"
                   required
-                  list="proedt-classes"
                   value={slotModal.className || ''}
-                  onChange={(e) => setSlotModal({ ...slotModal, className: e.target.value })}
-                  placeholder="6ème A"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                  onChange={(val) => setSlotModal({ ...slotModal, className: val })}
+                  emptyLabel="— Sélectionner une classe —"
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
                 />
-                <datalist id="proedt-classes">
-                  {classes.map((c) => (
-                    <option key={c.id} value={c.name} />
-                  ))}
-                </datalist>
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-medium mb-1">Professeur</label>
-                <input
-                  list="proedt-teachers"
+                <ManagedSelect
+                  listKey="teachers"
                   value={slotModal.teacherName || ''}
-                  onChange={(e) => {
-                    const tName = e.target.value;
+                  onChange={(tName) => {
                     const next = { ...slotModal, teacherName: tName };
                     const picked = applySmartRoom(next);
                     setSlotModal({ ...next, roomName: picked });
                   }}
-                  placeholder="Jean-Luc Martin"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                  emptyLabel="— Sélectionner un professeur —"
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
                 />
-                <datalist id="proedt-teachers">
-                  {teachers.map((t) => (
-                    <option key={t.id} value={t.name} />
-                  ))}
-                </datalist>
               </div>
               <div>
                 <label className="flex items-center justify-between text-[11px] font-medium mb-1">
-                  <span>Salle (modifiable manuellement)</span>
+                  <span>Salle</span>
                   <button
                     type="button"
                     onClick={() => {
@@ -1795,21 +1796,16 @@ export function TimetableSection({
                     Auto
                   </button>
                 </label>
-                <input
-                  list="proedt-rooms"
+                <ManagedSelect
+                  listKey="rooms"
                   value={slotModal.roomName || ''}
-                  onChange={(e) => {
+                  onChange={(val) => {
                     setAutoRoomHint(null);
-                    setSlotModal({ ...slotModal, roomName: e.target.value });
+                    setSlotModal({ ...slotModal, roomName: val });
                   }}
-                  placeholder="Salle 101"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                  emptyLabel="— Sélectionner une salle —"
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
                 />
-                <datalist id="proedt-rooms">
-                  {rooms.map((r) => (
-                    <option key={r.id} value={r.name} />
-                  ))}
-                </datalist>
                 {autoRoomHint && (
                   <p
                     className={`mt-1 text-[10.5px] leading-snug ${

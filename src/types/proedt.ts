@@ -66,8 +66,20 @@ export interface ProfPermissions {
   publishComms: boolean;
 }
 
+export type CustomListKey =
+  | 'classes'
+  | 'subjects'
+  | 'rooms'
+  | 'teachers'
+  | 'periods'
+  | 'publishTargets'
+  | 'recipientGroups'
+  | 'reservationReasons'
+  | 'observations';
+
 export interface EstablishmentSettings {
   timeSlots: TimeSlotDef[];
+  customLists?: Partial<Record<CustomListKey, string[]>>;
   wednesdayAfternoonFree: boolean;
   wednesdayCutoffTime: string;
   currentWeek: 'A' | 'B';
@@ -159,7 +171,7 @@ export interface ScoreEntry {
   comment?: string;
 }
 
-export type AcademicPeriod = 'Trimestre 1' | 'Trimestre 2' | 'Trimestre 3';
+export type AcademicPeriod = 'Trimestre 1' | 'Trimestre 2' | 'Trimestre 3' | (string & {});
 
 export interface Evaluation {
   id: string;

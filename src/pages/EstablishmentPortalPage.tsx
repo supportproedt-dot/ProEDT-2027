@@ -38,6 +38,7 @@ import { BrandImage } from '../components/PublicLayout';
 import { PrintMenu } from '../components/PrintMenu';
 import { StickyNotesWidget } from '../components/portal/StickyNotesWidget';
 import { ResourcesSection } from '../components/portal/ResourcesSection';
+import { ListManagerProvider } from '../components/portal/ManagedSelect';
 import {
   CommsSection,
   GradesSection,
@@ -1226,6 +1227,12 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
         </header>
 
         {/* Body Content */}
+        <ListManagerProvider
+          settings={settings}
+          roster={roster}
+          canEditLists={perms.canEditAdmin && activeRole === 'admin'}
+          onSaveSettings={handleSaveEstSettings}
+        >
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-6 print:space-y-0">
           {/* Print-only Header (hidden on EDT tab which uses its own dedicated header & footer) */}
           {activeNav !== 'ressources' && (
@@ -1593,6 +1600,7 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
             <SettingsSection
               est={est}
               settings={settings}
+              roster={roster}
               rooms={rooms}
               activeRole={activeRole}
               canEditAdmin={perms.canEditAdmin}
@@ -1604,6 +1612,7 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
             />
           )}
         </main>
+        </ListManagerProvider>
       </div>
 
       {/* Ctrl+K Quick Search Modal */}

@@ -3,6 +3,7 @@ import {
   BarChart3,
   ExternalLink,
   Link2,
+  Pencil,
   Plus,
   Search,
   Sparkles,
@@ -25,23 +26,7 @@ import {
   parseCommMeta,
   safeUrl,
 } from '../../lib/portalUtils';
-
-const PUBLISH_TARGETS = [
-  'Site établissement',
-  'Espace établissement',
-  'Élèves / familles',
-  'Salle des profs',
-  'Vie scolaire',
-];
-
-const GROUP_CATEGORIES = [
-  'Tous',
-  'Élèves',
-  'Parents',
-  'Professeurs',
-  'Personnels',
-  'Vie scolaire',
-];
+import { useListManager } from './ManagedSelect';
 
 export function CommsSection({
   comms,
@@ -78,6 +63,9 @@ export function CommsSection({
   );
 
   const [kind, setKind] = useState<'news' | 'message' | 'canteen' | 'poll'>('news');
+  const { getOptions, canEditLists, openEditor } = useListManager();
+  const publishTargetOptions = getOptions('publishTargets');
+  const recipientGroupOptions = getOptions('recipientGroups');
   const classes = useMemo(() => roster.filter((r) => r.kind === 'class'), [roster]);
 
   // News state
@@ -306,11 +294,21 @@ export function CommsSection({
         >
           {kind === 'news' ? (
             <div className="space-y-1.5">
-              <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Où publier cette information ?
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <span>Où publier cette information ?</span>
+                {canEditLists && (
+                  <button
+                    type="button"
+                    onClick={() => openEditor('publishTargets')}
+                    title="Modifier la liste (admin)"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
+                  >
+                    <Pencil className="w-3 h-3" /> Modifier la liste
+                  </button>
+                )}
               </div>
               <div className="flex flex-wrap gap-2">
-                {PUBLISH_TARGETS.map((t) => (
+                {publishTargetOptions.map((t) => (
                   <label
                     key={t}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs cursor-pointer ${
@@ -332,11 +330,21 @@ export function CommsSection({
           ) : (
             <div className="space-y-3">
               <div className="space-y-1.5">
-                <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Destinataires par catégorie / classe
+                <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <span>Destinataires par catégorie / classe</span>
+                  {canEditLists && (
+                    <button
+                      type="button"
+                      onClick={() => openEditor('recipientGroups')}
+                      title="Modifier la liste (admin)"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" /> Modifier la liste
+                    </button>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {[...GROUP_CATEGORIES, ...classes.map((c) => c.name)].map((g) => (
+                  {[...recipientGroupOptions, ...classes.map((c) => c.name)].map((g) => (
                     <button
                       key={g}
                       type="button"

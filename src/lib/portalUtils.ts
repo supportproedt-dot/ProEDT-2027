@@ -1,6 +1,7 @@
 import type {
   CommItem,
   CommMeta,
+  CustomListKey,
   EstablishmentSettings,
   GradeStatus,
   RosterItem,
@@ -12,6 +13,126 @@ import type {
 } from '../types/proedt';
 
 export const SCHOOL_DAYS: SchoolDay[] = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi'];
+
+export const CUSTOM_LIST_META: Record<
+  CustomListKey,
+  { label: string; description: string; placeholder: string; mergesRoster?: 'class' | 'subject' | 'room' | 'teacher' }
+> = {
+  classes: {
+    label: 'Classes',
+    description: 'Utilisée dans EDT, élèves, notes, devoirs et réservations',
+    placeholder: 'Ex. 6ème A',
+    mergesRoster: 'class',
+  },
+  subjects: {
+    label: 'Matières',
+    description: 'Utilisée dans EDT, évaluations et cahier de texte',
+    placeholder: 'Ex. Mathématiques',
+    mergesRoster: 'subject',
+  },
+  rooms: {
+    label: 'Salles',
+    description: 'Utilisée dans EDT, professeurs, matières et réservations',
+    placeholder: 'Ex. Salle 101',
+    mergesRoster: 'room',
+  },
+  teachers: {
+    label: 'Professeurs',
+    description: 'Utilisée dans EDT et sélection de cours',
+    placeholder: 'Ex. Jean-Luc Martin',
+    mergesRoster: 'teacher',
+  },
+  periods: {
+    label: 'Périodes scolaires',
+    description: 'Utilisée dans les évaluations et bulletins',
+    placeholder: 'Ex. Semestre 1',
+  },
+  publishTargets: {
+    label: 'Cibles de publication',
+    description: 'Où publier les informations et actualités',
+    placeholder: 'Ex. Site établissement',
+  },
+  recipientGroups: {
+    label: 'Catégories destinataires',
+    description: 'Groupes de destinataires dans la messagerie',
+    placeholder: 'Ex. Équipe de direction',
+  },
+  reservationReasons: {
+    label: 'Motifs de réservation',
+    description: 'Choix rapides lors de la réservation d’une salle',
+    placeholder: 'Ex. Réunion pédagogique',
+  },
+  observations: {
+    label: 'Observations vie scolaire',
+    description: 'Liste rapide sur la feuille d’appel',
+    placeholder: 'Ex. Travail non fait',
+  },
+};
+
+export const DEFAULT_CUSTOM_LISTS: Record<CustomListKey, string[]> = {
+  classes: [],
+  subjects: [],
+  rooms: [],
+  teachers: [],
+  periods: ['Trimestre 1', 'Trimestre 2', 'Trimestre 3'],
+  publishTargets: [
+    'Site établissement',
+    'Espace établissement',
+    'Élèves / familles',
+    'Salle des profs',
+    'Vie scolaire',
+  ],
+  recipientGroups: ['Tous', 'Élèves', 'Parents', 'Professeurs', 'Personnels', 'Vie scolaire'],
+  reservationReasons: [
+    'Cours / Soutien',
+    'Réunion pédagogique',
+    'Conseil de classe',
+    'Devoir surveillé',
+    'Atelier / Club',
+    'Travail de groupe élève',
+    'Soutenance / Oral',
+    'Événement',
+  ],
+  observations: [
+    'Travail non fait',
+    'Oubli de matériel',
+    'Bavardage',
+    'Comportement',
+    'Absence justifiée',
+    'Absence non justifiée',
+    'Retard transport',
+    'Infirmerie',
+    'Convocation',
+    'Félicitations',
+  ],
+};
+
+export function getDropdownOptions(
+  key: CustomListKey,
+  settings: EstablishmentSettings,
+  roster: RosterItem[] = []
+): string[] {
+  const custom = settings.customLists?.[key];
+  const base = Array.isArray(custom)
+    ? custom
+    : DEFAULT_CUSTOM_LISTS[key];
+  const rosterKind = CUSTOM_LIST_META[key].mergesRoster;
+  const fromRoster = rosterKind
+    ? roster.filter((r) => r.kind === rosterKind).map((r) => r.name.trim()).filter(Boolean)
+    : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of [...fromRoster, ...base]) {
+    const clean = item.trim();
+    if (!clean) continue;
+    const norm = clean.toLowerCase();
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      out.push(clean);
+    }
+  }
+  return out;
+}
 
 export const DEFAULT_TIME_SLOTS: TimeSlotDef[] = [
   { id: 'm1', start: '08:00', end: '08:55', label: 'M1' },
@@ -26,6 +147,7 @@ export const DEFAULT_TIME_SLOTS: TimeSlotDef[] = [
 
 export const DEFAULT_ESTABLISHMENT_SETTINGS: EstablishmentSettings = {
   timeSlots: DEFAULT_TIME_SLOTS,
+  customLists: DEFAULT_CUSTOM_LISTS,
   wednesdayAfternoonFree: true,
   wednesdayCutoffTime: '12:30',
   currentWeek: 'A',
@@ -75,6 +197,10 @@ export function mergeEstablishmentSettings(
       Array.isArray(partial.timeSlots) && partial.timeSlots.length > 0
         ? partial.timeSlots
         : DEFAULT_ESTABLISHMENT_SETTINGS.timeSlots,
+    customLists: {
+      ...DEFAULT_CUSTOM_LISTS,
+      ...(partial.customLists || {}),
+    },
     staffPermissions: {
       ...DEFAULT_ESTABLISHMENT_SETTINGS.staffPermissions,
       ...(partial.staffPermissions || {}),
