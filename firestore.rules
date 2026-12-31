@@ -155,7 +155,7 @@ service cloud.firestore {
     function isValidRosterItem(data, estId) {
       return data.keys().hasAll(['estId', 'kind', 'name', 'ownerId', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'estId', 'kind', 'name', 'code', 'className', 'detail',
+          'estId', 'kind', 'name', 'firstName', 'lastName', 'code', 'className', 'regime', 'detail',
           'email', 'capacity', 'average', 'birthDate', 'defaultRoom',
           'studentBookable', 'subjectColor',
           'accountLogin', 'accountPassword', 'accountSpace', 'accountActive', 'accountPasswordUpdatedAt',
@@ -164,8 +164,11 @@ service cloud.firestore {
         && data.estId == estId
         && data.kind in ['class', 'group', 'subject', 'room', 'teacher', 'staff', 'student', 'material']
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && isValidOptionalString(data, 'firstName', 80)
+        && isValidOptionalString(data, 'lastName', 80)
         && isValidOptionalString(data, 'code', 40)
         && isValidOptionalString(data, 'className', 60)
+        && isValidOptionalString(data, 'regime', 60)
         && isValidOptionalString(data, 'detail', 240)
         && isValidOptionalString(data, 'email', 200)
         && isValidOptionalNumber(data, 'capacity')
@@ -198,7 +201,7 @@ service cloud.firestore {
           'ownerId', 'createdAt', 'updatedAt'
         ])
         && data.estId == estId
-        && data.day in ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi']
+        && data.day in ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi']
         && data.startTime is string && data.startTime.size() <= 10
         && data.endTime is string && data.endTime.size() <= 10
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
@@ -541,7 +544,7 @@ service cloud.firestore {
             || (
               canManageEst(estId)
               && incoming().diff(existing()).affectedKeys().hasOnly([
-                'kind', 'name', 'code', 'className', 'detail',
+                'kind', 'name', 'firstName', 'lastName', 'code', 'className', 'regime', 'detail',
                 'email', 'capacity', 'average', 'birthDate', 'defaultRoom',
                 'studentBookable', 'subjectColor',
                 'accountLogin', 'accountPassword', 'accountSpace', 'accountActive', 'accountPasswordUpdatedAt',

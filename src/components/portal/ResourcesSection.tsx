@@ -150,13 +150,40 @@ export function ResourcesSection({
     return null;
   }, [effectiveResRoom, resDate, resSlot, selectedDay, schedule, startOfSelectedSlot, reservations]);
 
+  const STUDENT_REGIMES = ['Externe', 'Demi-pensionnaire', 'Interne', 'Autre'];
+
+  const normalizeImportBirthDate = (raw: string): string => {
+    const s = (raw || '').trim();
+    if (!s) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const fr = s.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})$/);
+    if (fr) {
+      const dd = fr[1].padStart(2, '0');
+      const mm = fr[2].padStart(2, '0');
+      return `${fr[3]}-${mm}-${dd}`;
+    }
+    return s;
+  };
+
+  const splitStudentName = (item: Partial<RosterItem>): { lastName: string; firstName: string } => {
+    if (item.lastName || item.firstName) {
+      return { lastName: item.lastName || '', firstName: item.firstName || '' };
+    }
+    const parts = (item.name || '').trim().split(/\s+/).filter(Boolean);
+    if (parts.length <= 1) return { lastName: parts[0] || '', firstName: '' };
+    return { lastName: parts[0], firstName: parts.slice(1).join(' ') };
+  };
+
   const handleOpenAddRoster = (kind: RosterKind) => {
     setIsEditingRoster(false);
     setEditItem({
       kind,
       name: '',
+      firstName: '',
+      lastName: '',
       code: '',
-      className: classes[0]?.name || '6ème A',
+      className: classes[0]?.name || '',
+      regime: kind === 'student' ? 'Demi-pensionnaire' : '',
       detail: '',
       email: '',
       capacity: kind === 'room' ? 30 : 25,
@@ -169,17 +196,31 @@ export function ResourcesSection({
 
   const handleOpenEditRoster = (item: RosterItem) => {
     setIsEditingRoster(true);
-    setEditItem({ ...item });
+    if (item.kind === 'student') {
+      const split = splitStudentName(item);
+      setEditItem({ ...item, lastName: split.lastName, firstName: split.firstName });
+    } else {
+      setEditItem({ ...item });
+    }
   };
 
   const submitRoster = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editItem || !editItem.name?.trim()) return;
+    if (!editItem) return;
+    const isStudent = editItem.kind === 'student';
+    const lastName = isStudent ? (editItem.lastName || '').trim() : undefined;
+    const firstName = isStudent ? (editItem.firstName || '').trim() : undefined;
+    const combinedName = isStudent
+      ? [lastName ? lastName.toUpperCase() : '', firstName || ''].filter(Boolean).join(' ').trim() ||
+        (editItem.name || '').trim()
+      : (editItem.name || '').trim();
+    if (!combinedName) return;
     await onSaveRoster(
       {
         id: editItem.id,
         kind: editItem.kind,
-        name: editItem.name.trim(),
+        name: combinedName,
+        ...(isStudent ? { firstName: firstName || '', lastName: lastName || '', regime: editItem.regime || '' } : {}),
         code: editItem.code?.trim() || '',
         className:
           editItem.kind === 'student' || editItem.kind === 'group' ? editItem.className || '' : '',
@@ -228,6 +269,7 @@ export function ResourcesSection({
       showRoomFlag?: boolean;
       showColor?: boolean;
       showAccountLogin?: boolean;
+      showRegime?: boolean;
     }
   ) => {
     const q = search.trim().toLowerCase();
@@ -235,6 +277,9 @@ export function ResourcesSection({
       (i) =>
         !q ||
         i.name.toLowerCase().includes(q) ||
+        (i.firstName || '').toLowerCase().includes(q) ||
+        (i.lastName || '').toLowerCase().includes(q) ||
+        (i.regime || '').toLowerCase().includes(q) ||
         (i.detail || '').toLowerCase().includes(q) ||
         (i.className || '').toLowerCase().includes(q) ||
         (i.defaultRoom || '').toLowerCase().includes(q) ||
@@ -257,10 +302,11 @@ export function ResourcesSection({
               {opts?.showAccountLogin && <th className="py-2.5 px-4">Identifiant</th>}
               {opts?.showClass && <th className="py-2.5 px-4">Classe</th>}
               {opts?.showBirthDate && <th className="py-2.5 px-4">Naissance</th>}
+              {opts?.showRegime && <th className="py-2.5 px-4">Régime</th>}
               {opts?.showTeacherRoom && <th className="py-2.5 px-4">Salle habituelle</th>}
               {opts?.showRoomFlag && <th className="py-2.5 px-4">Réserv. élèves</th>}
               {opts?.showColor && <th className="py-2.5 px-4">Couleur</th>}
-              <th className="py-2.5 px-4">Détails</th>
+              <th className="py-2.5 px-4">{opts?.showRegime ? 'Infos complémentaires' : 'Détails'}</th>
               <th className="py-2.5 px-4 text-right">Capacité</th>
               {canManageRoster && <th className="py-2.5 px-4 text-right">Actions</th>}
             </tr>
@@ -297,6 +343,11 @@ export function ResourcesSection({
                       ) : (
                         '—'
                       )}
+                    </td>
+                  )}
+                  {opts?.showRegime && (
+                    <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-slate-300">
+                      {item.regime || '—'}
                     </td>
                   )}
                   {opts?.showTeacherRoom && (
@@ -654,6 +705,26 @@ export function ResourcesSection({
                     if (subTab === 'matieres') return r.kind === 'subject' || r.kind === 'material';
                     return false;
                   });
+                  if (subTab === 'eleves') {
+                    exportCsv(
+                      `eleves-${est.slug}`,
+                      ['Nom', 'Prénom', 'Classe', 'Date de naissance', 'Régime', 'Infos complémentaires', 'Identifiant', 'Code'],
+                      activeItems.map((it) => {
+                        const split = splitStudentName(it);
+                        return [
+                          split.lastName,
+                          split.firstName,
+                          it.className || '',
+                          it.birthDate || '',
+                          it.regime || '',
+                          it.detail || '',
+                          it.accountLogin || '',
+                          it.code || '',
+                        ];
+                      })
+                    );
+                    return;
+                  }
                   exportCsv(
                     `${slugifyFilename(subTab)}-${est.slug}`,
                     ['Nom', 'Type', 'Code', 'Classe', 'Capacité', 'Salle par défaut', 'Date naissance', 'Détail'],
@@ -678,6 +749,27 @@ export function ResourcesSection({
                     if (subTab === 'matieres') return r.kind === 'subject' || r.kind === 'material';
                     return false;
                   });
+                  if (subTab === 'eleves') {
+                    exportPdfTable({
+                      title: 'Liste — Élèves',
+                      estName: est.name,
+                      headers: ['Nom', 'Prénom', 'Classe', 'Naissance', 'Régime', 'Infos complémentaires', 'Identifiant'],
+                      rows: activeItems.map((it) => {
+                        const split = splitStudentName(it);
+                        return [
+                          split.lastName,
+                          split.firstName,
+                          it.className || '',
+                          it.birthDate || '',
+                          it.regime || '',
+                          it.detail || '',
+                          it.accountLogin || '',
+                        ];
+                      }),
+                      orientation: 'landscape',
+                    });
+                    return;
+                  }
                   exportPdfTable({
                     title: `Liste — ${subTab.charAt(0).toUpperCase() + subTab.slice(1)}`,
                     estName: est.name,
@@ -705,16 +797,25 @@ export function ResourcesSection({
                   exportJson(`${slugifyFilename(subTab)}-${est.slug}`, activeItems);
                 }}
                 onDownloadTemplate={() => {
+                  if (subTab === 'eleves') {
+                    exportCsv(
+                      'modele-eleves',
+                      ['Nom', 'Prénom', 'Classe', 'Date de naissance', 'Régime', 'Infos complémentaires'],
+                      [
+                        ['DUPONT', 'Léa', '6ème A', '2014-05-12', 'Demi-pensionnaire', 'Allergie arachides'],
+                        ['MARTIN', 'Lucas', '6ème A', '2014-09-03', 'Externe', ''],
+                      ]
+                    );
+                    return;
+                  }
                   const sample =
-                    subTab === 'eleves'
-                      ? [['DUPONT Léa', 'student', 'E001', '6ème A', '', '', '2014-05-12', '']]
-                      : subTab === 'equipes'
-                        ? [['Jean-Luc Martin', 'teacher', 'P001', '', '', 'Salle 101', '', 'Mathématiques']]
-                        : subTab === 'salles'
-                          ? [['Salle 101', 'room', 'S101', '', '30', '', '', 'Bâtiment A']]
-                          : subTab === 'matieres'
-                            ? [['Mathématiques', 'subject', 'MAT', '', '', 'Salle 101', '', '']]
-                            : [['6ème A', 'class', '6A', '', '28', '', '', '']];
+                    subTab === 'equipes'
+                      ? [['Jean-Luc Martin', 'teacher', 'P001', '', '', 'Salle 101', '', 'Mathématiques']]
+                      : subTab === 'salles'
+                        ? [['Salle 101', 'room', 'S101', '', '30', '', '', 'Bâtiment A']]
+                        : subTab === 'matieres'
+                          ? [['Mathématiques', 'subject', 'MAT', '', '', 'Salle 101', '', '']]
+                          : [['6ème A', 'class', '6A', '', '28', '', '', '']];
                   exportCsv(
                     `modele-${slugifyFilename(subTab)}`,
                     ['Nom', 'Type', 'Code', 'Classe', 'Capacité', 'Salle par défaut', 'Date naissance', 'Détail'],
@@ -737,17 +838,30 @@ export function ResourcesSection({
                     const parsed = JSON.parse(text) as Array<Partial<RosterItem>>;
                     if (!Array.isArray(parsed)) throw new Error('Le fichier JSON doit contenir un tableau.');
                     for (const row of parsed) {
-                      const nm = String(row.name || '').trim();
+                      const rowKind = (row.kind as RosterKind) || defaultKind;
+                      const lastName = String(row.lastName || '').trim();
+                      const firstName = String(row.firstName || '').trim();
+                      const nm =
+                        rowKind === 'student' && (lastName || firstName)
+                          ? [lastName.toUpperCase(), firstName].filter(Boolean).join(' ')
+                          : String(row.name || '').trim();
                       if (!nm) continue;
                       await onSaveRoster(
                         {
-                          kind: (row.kind as RosterKind) || defaultKind,
+                          kind: rowKind,
                           name: nm,
+                          ...(rowKind === 'student'
+                            ? {
+                                firstName,
+                                lastName,
+                                regime: String(row.regime || '').trim(),
+                              }
+                            : {}),
                           code: row.code || '',
                           className: row.className || '',
                           capacity: Number(row.capacity) || 0,
                           defaultRoom: row.defaultRoom || '',
-                          birthDate: row.birthDate || '',
+                          birthDate: normalizeImportBirthDate(row.birthDate || ''),
                           detail: row.detail || '',
                         },
                         false
@@ -757,20 +871,58 @@ export function ResourcesSection({
                   } else {
                     const { records } = parseCsvRecords(text);
                     for (const rec of records) {
-                      const nm = pickField(rec, ['nom', 'name', 'libelle', 'intitule', 'eleve']);
-                      if (!nm) continue;
                       const kindRaw = pickField(rec, ['type', 'kind']) as RosterKind;
                       const validKinds: RosterKind[] = ['class', 'group', 'student', 'teacher', 'staff', 'room', 'subject', 'material'];
+                      const rowKind: RosterKind = validKinds.includes(kindRaw) ? kindRaw : defaultKind;
+                      const rawLast = pickField(rec, ['nom', 'nomdefamille', 'lastname', 'name', 'libelle', 'intitule', 'eleve']);
+                      const rawFirst = pickField(rec, ['prenom', 'firstname']);
+                      let nm = rawLast;
+                      let firstName = rawFirst;
+                      let lastName = rawLast;
+                      if (rowKind === 'student') {
+                        if (rawFirst) {
+                          nm = [rawLast.toUpperCase(), rawFirst].filter(Boolean).join(' ').trim();
+                        } else if (rawLast) {
+                          const sp = splitStudentName({ name: rawLast });
+                          lastName = sp.lastName;
+                          firstName = sp.firstName;
+                          nm = rawLast.trim();
+                        }
+                      }
+                      if (!nm) continue;
                       await onSaveRoster(
                         {
-                          kind: validKinds.includes(kindRaw) ? kindRaw : defaultKind,
+                          kind: rowKind,
                           name: nm,
+                          ...(rowKind === 'student'
+                            ? {
+                                firstName: firstName || '',
+                                lastName: lastName || '',
+                                regime: pickField(rec, ['regime', 'regimes', 'pension', 'statut']),
+                              }
+                            : {}),
                           code: pickField(rec, ['code', 'id']),
                           className: pickField(rec, ['classe', 'class', 'classname']),
                           capacity: Number(pickField(rec, ['capacite', 'capacity', 'places'])) || 0,
                           defaultRoom: pickField(rec, ['sallepardefaut', 'salle', 'defaultroom', 'room']),
-                          birthDate: pickField(rec, ['datenaissance', 'naissance', 'birthdate']),
-                          detail: pickField(rec, ['detail', 'precision', 'discipline', 'localisation', 'note']),
+                          birthDate: normalizeImportBirthDate(
+                            pickField(rec, ['datedenaissance', 'datenaissance', 'naissance', 'birthdate', 'ddn'])
+                          ),
+                          detail: pickField(rec, [
+                            'infoscomplementaires',
+                            'infocomplementaire',
+                            'informationscomplementaires',
+                            'infos',
+                            'info',
+                            'detail',
+                            'details',
+                            'precision',
+                            'discipline',
+                            'localisation',
+                            'remarques',
+                            'observations',
+                            'note',
+                          ]),
                         },
                         false
                       );
@@ -879,7 +1031,7 @@ export function ResourcesSection({
             renderTable(
               roster.filter((r) => r.kind === 'student'),
               'Aucun élève affiché dans la liste.',
-              { showClass: true, showBirthDate: true, showAccountLogin: true }
+              { showClass: true, showBirthDate: true, showRegime: true, showAccountLogin: true }
             )}
           {subTab === 'equipes' &&
             renderTable(
@@ -926,16 +1078,41 @@ export function ResourcesSection({
               </button>
             </div>
 
-            <div>
-              <label className="block text-[11px] font-medium mb-1">Nom complet / libellé *</label>
-              <input
-                required
-                value={editItem.name || ''}
-                onChange={(e) => setEditItem({ ...editItem, name: e.target.value })}
-                placeholder={editItem.kind === 'student' ? 'DUPONT Lucas' : 'Libellé'}
-                className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
-              />
-            </div>
+            {editItem.kind === 'student' ? (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium mb-1">Nom *</label>
+                  <input
+                    required
+                    value={editItem.lastName || ''}
+                    onChange={(e) => setEditItem({ ...editItem, lastName: e.target.value })}
+                    placeholder="DUPONT"
+                    className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium mb-1">Prénom *</label>
+                  <input
+                    required
+                    value={editItem.firstName || ''}
+                    onChange={(e) => setEditItem({ ...editItem, firstName: e.target.value })}
+                    placeholder="Léa"
+                    className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Nom complet / libellé *</label>
+                <input
+                  required
+                  value={editItem.name || ''}
+                  onChange={(e) => setEditItem({ ...editItem, name: e.target.value })}
+                  placeholder="Libellé"
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
+                />
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -947,15 +1124,32 @@ export function ResourcesSection({
                   className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm font-mono"
                 />
               </div>
-              <div>
-                <label className="block text-[11px] font-medium mb-1">Capacité</label>
-                <input
-                  type="number"
-                  value={editItem.capacity ?? 0}
-                  onChange={(e) => setEditItem({ ...editItem, capacity: Number(e.target.value) })}
-                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm tabular-nums"
-                />
-              </div>
+              {editItem.kind === 'student' ? (
+                <div>
+                  <label className="block text-[11px] font-medium mb-1">Régime</label>
+                  <select
+                    value={editItem.regime || 'Demi-pensionnaire'}
+                    onChange={(e) => setEditItem({ ...editItem, regime: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
+                  >
+                    {STUDENT_REGIMES.map((rg) => (
+                      <option key={rg} value={rg}>
+                        {rg}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-[11px] font-medium mb-1">Capacité</label>
+                  <input
+                    type="number"
+                    value={editItem.capacity ?? 0}
+                    onChange={(e) => setEditItem({ ...editItem, capacity: Number(e.target.value) })}
+                    className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm tabular-nums"
+                  />
+                </div>
+              )}
             </div>
 
             {(editItem.kind === 'student' || editItem.kind === 'group') && (
@@ -1042,7 +1236,9 @@ export function ResourcesSection({
 
             <div>
               <label className="block text-[11px] font-medium mb-1">
-                Précision / discipline / localisation
+                {editItem.kind === 'student'
+                  ? 'Infos complémentaires (allergies, PAI, remarques…)'
+                  : 'Précision / discipline / localisation'}
               </label>
               <input
                 value={editItem.detail || ''}

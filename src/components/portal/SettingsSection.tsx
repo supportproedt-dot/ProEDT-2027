@@ -19,14 +19,17 @@ import type {
   Establishment,
   EstablishmentSettings,
   RosterItem,
+  SchoolDay,
   TimeSlotDef,
   UserSpaceRole,
 } from '../../types/proedt';
 import { USER_ROLE_LABELS } from '../../types/proedt';
 import {
+  ALL_SCHOOL_DAYS,
   CUSTOM_LIST_META,
   DEFAULT_BREAK_LINES,
   DEFAULT_CUSTOM_LISTS,
+  SCHOOL_DAYS,
   formatSchoolWeekCode,
   getDefaultSchoolYearStart,
   getSchoolWeekNumber,
@@ -676,6 +679,50 @@ export function SettingsSection({
               </div>
             </div>
 
+            <div className="space-y-2 text-xs pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="font-semibold text-slate-800 dark:text-slate-200">
+                Jours ouvrés affichés sur l’emploi du temps
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {ALL_SCHOOL_DAYS.map((day) => {
+                  const currentDays: SchoolDay[] =
+                    Array.isArray(draft.openDays) && draft.openDays.length > 0
+                      ? draft.openDays
+                      : SCHOOL_DAYS;
+                  const checked = currentDays.includes(day);
+                  return (
+                    <label
+                      key={day}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border cursor-pointer transition-colors ${
+                        checked
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)]/60 text-[var(--accent-text)] font-semibold'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-500'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          if (checked && currentDays.length <= 1) return;
+                          const nextSet = new Set<SchoolDay>(currentDays);
+                          if (checked) nextSet.delete(day);
+                          else nextSet.add(day);
+                          setDraft({
+                            ...draft,
+                            openDays: ALL_SCHOOL_DAYS.filter((d) => nextSet.has(d)),
+                          });
+                        }}
+                      />
+                      <span>{day}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Au moins un jour doit rester actif. Les jours décochés ne s’affichent plus dans la grille ni à l’impression.
+              </p>
+            </div>
+
             <div className="space-y-2 text-xs">
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
@@ -685,7 +732,7 @@ export function SettingsSection({
                     setDraft({ ...draft, wednesdayAfternoonFree: e.target.checked })
                   }
                 />
-                <span>Griser le mercredi après-midi comme « Libre » sur l’EDT</span>
+                <span>Griser le mercredi après-midi sur l’EDT</span>
               </label>
               <label className="flex items-center gap-2 cursor-pointer">
                 <input

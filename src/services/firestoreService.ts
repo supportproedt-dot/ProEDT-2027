@@ -320,6 +320,15 @@ export async function saveRosterItem(
       subjectColor: (item.subjectColor || '').slice(0, 20),
       updatedAt: serverTimestamp(),
     };
+    if (typeof item.firstName === 'string') {
+      payload.firstName = item.firstName.trim().slice(0, 80);
+    }
+    if (typeof item.lastName === 'string') {
+      payload.lastName = item.lastName.trim().slice(0, 80);
+    }
+    if (typeof item.regime === 'string') {
+      payload.regime = item.regime.trim().slice(0, 60);
+    }
     if (typeof item.accountLogin === 'string') {
       payload.accountLogin = item.accountLogin.slice(0, 60);
     }

@@ -28,19 +28,28 @@ function normalizeSlugPart(raw: string): string {
  * Generates an identifier of the form `p.nom` (+ numeric suffix on duplicates).
  * Example: "Jean-Luc Martin" -> "j.martin", duplicate -> "j.martin2".
  */
-export function generateUniqueLogin(fullName: string, existingLogins: string[]): string {
-  const cleaned = fullName
-    .trim()
-    .replace(/\s+/g, ' ');
-  const parts = cleaned.split(' ').filter(Boolean);
+export function generateUniqueLogin(
+  fullName: string,
+  existingLogins: string[],
+  firstName?: string,
+  lastName?: string
+): string {
+  const f = normalizeSlugPart(firstName || '');
+  const l = normalizeSlugPart(lastName || '');
   let base = 'utilisateur';
-  if (parts.length >= 2) {
-    const first = normalizeSlugPart(parts[0]);
-    const last = normalizeSlugPart(parts.slice(1).join(''));
-    if (first && last) base = `${first.charAt(0)}.${last}`;
-    else base = last || first || 'utilisateur';
-  } else if (parts.length === 1) {
-    base = normalizeSlugPart(parts[0]) || 'utilisateur';
+  if (f && l) {
+    base = `${f.charAt(0)}.${l}`;
+  } else {
+    const cleaned = fullName.trim().replace(/\s+/g, ' ');
+    const parts = cleaned.split(' ').filter(Boolean);
+    if (parts.length >= 2) {
+      const first = normalizeSlugPart(parts[0]);
+      const last = normalizeSlugPart(parts.slice(1).join(''));
+      if (first && last) base = `${first.charAt(0)}.${last}`;
+      else base = last || first || 'utilisateur';
+    } else if (parts.length === 1) {
+      base = normalizeSlugPart(parts[0]) || 'utilisateur';
+    }
   }
   base = base.slice(0, 48);
 
@@ -99,7 +108,9 @@ export function buildAutoAccountFields(
   kind: RosterKind,
   detail: string | undefined,
   existingRoster: RosterItem[],
-  excludeId?: string
+  excludeId?: string,
+  firstName?: string,
+  lastName?: string
 ): {
   accountLogin: string;
   accountPassword: string;
@@ -112,7 +123,7 @@ export function buildAutoAccountFields(
     .map((r) => r.accountLogin || '')
     .filter(Boolean);
   return {
-    accountLogin: generateUniqueLogin(name, existingLogins),
+    accountLogin: generateUniqueLogin(name, existingLogins, firstName, lastName),
     accountPassword: generateSecurePassword(12),
     accountSpace: defaultSpaceForKind(kind, detail),
     accountActive: true,

@@ -29,12 +29,12 @@ import type {
 import {
   DEFAULT_BREAK_LINES,
   DURATION_PRESETS,
-  SCHOOL_DAYS,
   autoPickRoomSmart,
   buildSelectableWeeks,
   computeDurationMinutes,
   formatSchoolWeekCode,
   formatTeacherInitials,
+  getActiveSchoolDays,
   getDefaultSchoolYearStart,
   getIsoWeekRange,
   getSchoolDayFromIsoDate,
@@ -185,6 +185,8 @@ export function TimetableSection({
   } | null>(null);
   const resizingRef = useRef<typeof resizing>(null);
   resizingRef.current = resizing;
+
+  const activeDays = useMemo(() => getActiveSchoolDays(settings), [settings]);
 
   const activeBreakLines = useMemo(() => {
     const raw = Array.isArray(settings.breakLines) ? settings.breakLines : DEFAULT_BREAK_LINES;
@@ -1215,7 +1217,7 @@ export function TimetableSection({
               }
               onImportFile={async (text, file) => {
                 let count = 0;
-                const validDays: SchoolDay[] = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi'];
+                const validDays: SchoolDay[] = activeDays;
                 if (file.name.toLowerCase().endsWith('.json')) {
                   const arr = JSON.parse(text) as Array<Partial<ScheduleSlot>>;
                   if (!Array.isArray(arr)) throw new Error('Le JSON doit être un tableau de cours.');
@@ -1375,7 +1377,7 @@ export function TimetableSection({
               <th className="w-20 p-2 border-r border-b border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800/80 text-center font-semibold text-slate-600 dark:text-slate-300">
                 Horaire
               </th>
-              {SCHOOL_DAYS.map((day) => (
+              {activeDays.map((day) => (
                 <th
                   key={day}
                   className={`p-2 border-r border-b border-slate-300 dark:border-slate-600 text-center font-bold ${
@@ -1534,7 +1536,7 @@ export function TimetableSection({
                     )}
                   </td>
 
-                  {SCHOOL_DAYS.map((day) => {
+                  {activeDays.map((day) => {
                     const wedFree = isWednesdayAfternoon(day, ts.start, settings);
                     const key = getSlotKey(day, ts.start);
                     const slots = cellSlotsMap.get(key) || [];
@@ -1547,9 +1549,6 @@ export function TimetableSection({
                           onDoubleClick={() => canEditEdt && openCreateModal(day, ts.start, ts.end)}
                         >
                           {renderBreakBars(false)}
-                          <span className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
-                            Libre
-                          </span>
                         </td>
                       );
                     }
@@ -2071,7 +2070,7 @@ export function TimetableSection({
                   }}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
                 >
-                  {SCHOOL_DAYS.map((d) => (
+                  {activeDays.map((d) => (
                     <option key={d} value={d}>
                       {d}
                     </option>

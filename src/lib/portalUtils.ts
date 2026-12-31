@@ -14,6 +14,15 @@ import type {
 } from '../types/proedt';
 
 export const SCHOOL_DAYS: SchoolDay[] = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi'];
+export const ALL_SCHOOL_DAYS: SchoolDay[] = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+
+export function getActiveSchoolDays(settings?: Partial<EstablishmentSettings> | null): SchoolDay[] {
+  const raw = settings?.openDays;
+  if (!Array.isArray(raw) || raw.length === 0) return SCHOOL_DAYS;
+  const allowed = new Set<SchoolDay>(raw);
+  const ordered = ALL_SCHOOL_DAYS.filter((d) => allowed.has(d));
+  return ordered.length > 0 ? ordered : SCHOOL_DAYS;
+}
 
 export const CUSTOM_LIST_META: Record<
   CustomListKey,
@@ -159,6 +168,7 @@ export const DEFAULT_ESTABLISHMENT_SETTINGS: EstablishmentSettings = {
   customLists: DEFAULT_CUSTOM_LISTS,
   wednesdayAfternoonFree: true,
   wednesdayCutoffTime: '12:30',
+  openDays: SCHOOL_DAYS,
   currentWeek: 'A',
   allowCallAfterOnly: true,
   showTeacherInitials: true,
@@ -209,6 +219,10 @@ export function mergeEstablishmentSettings(
     breakLines: Array.isArray(partial.breakLines)
       ? partial.breakLines
       : DEFAULT_BREAK_LINES,
+    openDays:
+      Array.isArray(partial.openDays) && partial.openDays.length > 0
+        ? ALL_SCHOOL_DAYS.filter((d) => partial.openDays!.includes(d))
+        : SCHOOL_DAYS,
     customLists: {
       ...DEFAULT_CUSTOM_LISTS,
       ...(partial.customLists || {}),
@@ -307,6 +321,7 @@ export function getSchoolDayFromIsoDate(isoDate: string): SchoolDay | null {
     3: 'Mercredi',
     4: 'Jeudi',
     5: 'Vendredi',
+    6: 'Samedi',
   };
   return map[jsDay] || null;
 }

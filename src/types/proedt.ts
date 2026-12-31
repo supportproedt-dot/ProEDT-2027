@@ -91,6 +91,8 @@ export interface EstablishmentSettings {
   customLists?: Partial<Record<CustomListKey, string[]>>;
   wednesdayAfternoonFree: boolean;
   wednesdayCutoffTime: string;
+  /** Jours ouvrés affichés sur l'EDT (défaut : Lundi à Vendredi) */
+  openDays?: SchoolDay[];
   currentWeek: 'A' | 'B';
   /** Date de rentrée scolaire (YYYY-MM-DD) définissant Semaine 1 = A */
   schoolYearStartDate?: string;
@@ -133,8 +135,11 @@ export interface RosterItem {
   estId: string;
   kind: RosterKind;
   name: string;
+  firstName?: string; // Prénom (élèves / humains)
+  lastName?: string; // Nom de famille (élèves / humains)
   code?: string;
   className?: string;
+  regime?: string; // Régime élève (Externe, Demi-pensionnaire, Interne...)
   detail?: string;
   email?: string;
   capacity?: number;
@@ -151,7 +156,7 @@ export interface RosterItem {
   ownerId: string;
 }
 
-export type SchoolDay = 'Lundi' | 'Mardi' | 'Mercredi' | 'Jeudi' | 'Vendredi';
+export type SchoolDay = 'Lundi' | 'Mardi' | 'Mercredi' | 'Jeudi' | 'Vendredi' | 'Samedi';
 export type SlotStatus = 'normal' | 'cancelled' | 'replaced' | 'room_changed';
 export type WeekType = 'AB' | 'A' | 'B';
 

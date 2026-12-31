@@ -67,6 +67,7 @@ import {
   updateEstablishment,
 } from '../services/firestoreService';
 import {
+  DEFAULT_CUSTOM_LISTS,
   DEFAULT_ESTABLISHMENT_SETTINGS,
   mergeEstablishmentSettings,
 } from '../lib/portalUtils';
@@ -468,6 +469,40 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
   useEffect(() => {
     rosterRef.current = roster;
   }, [roster]);
+  const settingsRef = useRef<EstablishmentSettings>(settings);
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  const syncCustomListValue = async (
+    key: 'classes' | 'subjects' | 'rooms' | 'teachers',
+    rawVal: string | undefined
+  ) => {
+    if (!est || !user) return;
+    const clean = (rawVal || '').trim();
+    if (!clean) return;
+    const curSettings = settingsRef.current;
+    const curList = Array.isArray(curSettings.customLists?.[key])
+      ? curSettings.customLists![key]!
+      : DEFAULT_CUSTOM_LISTS[key];
+    if (curList.some((x) => x.trim().toLowerCase() === clean.toLowerCase())) return;
+    const nextSettings: EstablishmentSettings = {
+      ...curSettings,
+      customLists: {
+        ...DEFAULT_CUSTOM_LISTS,
+        ...(curSettings.customLists || {}),
+        [key]: [...curList, clean],
+      },
+    };
+    settingsRef.current = nextSettings;
+    setSettings(nextSettings);
+    try {
+      await saveEstablishmentSettings(est.id, nextSettings, user.uid);
+      localStorage.setItem(`proedt_settings_${est.slug}`, JSON.stringify(nextSettings));
+    } catch {
+      // non-blocking
+    }
+  };
 
   const handleSaveRoster = async (
     item: Omit<RosterItem, 'id' | 'estId' | 'ownerId'> & { id?: string },
@@ -482,7 +517,10 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
           item.name,
           item.kind,
           item.detail,
-          rosterRef.current
+          rosterRef.current,
+          undefined,
+          item.firstName,
+          item.lastName
         );
         enriched = { ...item, ...auto };
         autoLoginCreated = auto.accountLogin;
@@ -503,11 +541,23 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
       );
       setRoster((prev) => {
         const next = isUpdate
-          ? prev.map((r) => (r.id === saved.id ? saved : r))
+          ? prev.map((r) => (r.id === saved.id ? { ...r, ...saved } : r))
           : [...prev, saved];
         rosterRef.current = next;
         return next;
       });
+      // Synchronize directory entries with dropdown lists (Paramètres -> Listes déroulantes)
+      if (saved.kind === 'class' || saved.kind === 'group') {
+        await syncCustomListValue('classes', saved.name);
+      } else if (saved.kind === 'subject') {
+        await syncCustomListValue('subjects', saved.name);
+      } else if (saved.kind === 'room') {
+        await syncCustomListValue('rooms', saved.name);
+      } else if (saved.kind === 'teacher') {
+        await syncCustomListValue('teachers', saved.name);
+      } else if (saved.kind === 'student' && saved.className) {
+        await syncCustomListValue('classes', saved.className);
+      }
       pushToast(
         isUpdate
           ? `${saved.name} mis à jour.`
