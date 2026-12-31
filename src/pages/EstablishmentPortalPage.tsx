@@ -252,6 +252,7 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
             fetchEstablishmentSettings(found.id),
           ]);
           if (!active) return;
+          rosterRef.current = bundle.roster;
           setRoster(bundle.roster);
           setSchedule(bundle.schedule);
           setEvaluations(bundle.evaluations);
@@ -504,6 +505,115 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
     }
   };
 
+  const initialClassSyncEstRef = useRef<string | null>(null);
+
+  const findExistingClassItem = (rawClassName: string | undefined): RosterItem | undefined => {
+    const clean = (rawClassName || '').trim().toLowerCase();
+    if (!clean) return undefined;
+    return rosterRef.current.find(
+      (r) =>
+        (r.kind === 'class' || r.kind === 'group') &&
+        (r.name.trim().toLowerCase() === clean ||
+          (Boolean(r.code) && r.code!.trim().toLowerCase() === clean))
+    );
+  };
+
+  const ensureClassRosterItem = async (rawClassName: string | undefined): Promise<RosterItem | null> => {
+    if (!est || !user) return null;
+    const clean = (rawClassName || '').trim();
+    if (!clean) return null;
+    const existing = findExistingClassItem(clean);
+    if (existing) {
+      await syncCustomListValue('classes', existing.name);
+      return existing;
+    }
+    const tempId = `tmp-class-${Date.now()}-${Math.random()}`;
+    const classPayload: Omit<RosterItem, 'id' | 'estId' | 'ownerId'> = {
+      kind: 'class',
+      name: clean,
+      code: clean.replace(/\s+/g, '').slice(0, 12).toUpperCase(),
+      detail: 'Créée automatiquement depuis les élèves',
+      capacity: 30,
+    };
+    const tempItem: RosterItem = {
+      ...classPayload,
+      id: tempId,
+      estId: est.id,
+      ownerId: user.uid,
+    };
+    // Reserve immediately so bulk student imports never create duplicate class records
+    rosterRef.current = [...rosterRef.current, tempItem];
+    try {
+      const savedClass = await saveRosterItem(
+        est.id,
+        {
+          ...classPayload,
+          estId: est.id,
+          ownerId: user.uid,
+        },
+        false
+      );
+      setRoster((prev) => {
+        const already = prev.some((r) => r.id === savedClass.id);
+        const next = already ? prev : [...prev, savedClass];
+        rosterRef.current = [
+          ...next,
+          ...rosterRef.current.filter(
+            (r) => r.id !== tempId && r.id.startsWith('tmp-') && !next.some((n) => n.id === r.id)
+          ),
+        ];
+        return next;
+      });
+      await syncCustomListValue('classes', savedClass.name);
+      return savedClass;
+    } catch {
+      rosterRef.current = rosterRef.current.filter((r) => r.id !== tempId);
+      return null;
+    }
+  };
+
+  // Retroactively synchronize classes referenced by already-existing students into the Classes tab
+  useEffect(() => {
+    if (!est || !user || !liveSynced || !perms.canManageRoster) return;
+    if (initialClassSyncEstRef.current === est.id) return;
+    initialClassSyncEstRef.current = est.id;
+    const seen = new Set<string>();
+    const missingClassNames: string[] = [];
+    for (const item of rosterRef.current) {
+      if (item.kind !== 'student' && item.kind !== 'group') continue;
+      const clean = (item.className || '').trim();
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!findExistingClassItem(clean)) {
+        missingClassNames.push(clean);
+      }
+    }
+    if (missingClassNames.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      let createdCount = 0;
+      for (const clsName of missingClassNames) {
+        if (cancelled) break;
+        const created = await ensureClassRosterItem(clsName);
+        if (created && !created.id.startsWith('tmp-')) {
+          createdCount += 1;
+        }
+      }
+      if (!cancelled && createdCount > 0) {
+        pushToast(
+          `${createdCount} classe${createdCount > 1 ? 's' : ''} synchronisée${createdCount > 1 ? 's' : ''} depuis les élèves.`,
+          'info'
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [est?.id, user?.uid, liveSynced, perms.canManageRoster]);
+
   const handleSaveRoster = async (
     item: Omit<RosterItem, 'id' | 'estId' | 'ownerId'> & { id?: string },
     isUpdate: boolean
@@ -512,17 +622,25 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
     try {
       let enriched = item;
       let autoLoginCreated: string | null = null;
+      if ((item.kind === 'student' || item.kind === 'group') && item.className) {
+        const cleanClass = item.className.trim();
+        const existingCls = findExistingClassItem(cleanClass);
+        enriched = {
+          ...enriched,
+          className: existingCls ? existingCls.name : cleanClass,
+        };
+      }
       if (!isUpdate && isHumanRosterKind(item.kind) && !item.accountLogin) {
         const auto = buildAutoAccountFields(
-          item.name,
-          item.kind,
-          item.detail,
+          enriched.name,
+          enriched.kind,
+          enriched.detail,
           rosterRef.current,
           undefined,
-          item.firstName,
-          item.lastName
+          enriched.firstName,
+          enriched.lastName
         );
-        enriched = { ...item, ...auto };
+        enriched = { ...enriched, ...auto };
         autoLoginCreated = auto.accountLogin;
         // Reserve immediately so bulk imports in a tight loop never collide on login
         rosterRef.current = [
@@ -546,9 +664,12 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
         rosterRef.current = next;
         return next;
       });
-      // Synchronize directory entries with dropdown lists (Paramètres -> Listes déroulantes)
+      // Synchronize directory entries with Classes tab and dropdown lists (Paramètres -> Listes déroulantes)
       if (saved.kind === 'class' || saved.kind === 'group') {
         await syncCustomListValue('classes', saved.name);
+        if (saved.kind === 'group' && saved.className) {
+          await ensureClassRosterItem(saved.className);
+        }
       } else if (saved.kind === 'subject') {
         await syncCustomListValue('subjects', saved.name);
       } else if (saved.kind === 'room') {
@@ -556,7 +677,7 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
       } else if (saved.kind === 'teacher') {
         await syncCustomListValue('teachers', saved.name);
       } else if (saved.kind === 'student' && saved.className) {
-        await syncCustomListValue('classes', saved.className);
+        await ensureClassRosterItem(saved.className);
       }
       pushToast(
         isUpdate
@@ -575,7 +696,11 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
     if (!est) return;
     try {
       await removeSubDoc(est.id, 'roster', id);
-      setRoster((prev) => prev.filter((r) => r.id !== id));
+      setRoster((prev) => {
+        const next = prev.filter((r) => r.id !== id);
+        rosterRef.current = next;
+        return next;
+      });
       pushToast('Élément supprimé.', 'info');
     } catch {
       pushToast('Suppression impossible.', 'error');
