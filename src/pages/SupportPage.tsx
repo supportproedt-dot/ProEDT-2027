@@ -90,17 +90,6 @@ export function SupportPage() {
   };
 
   useEffect(() => {
-    if (user) {
-      if (!email && user.email) setEmail(user.email);
-      if (!firstName && user.displayName) {
-        const parts = user.displayName.split(' ');
-        setFirstName(parts[0] || '');
-        setLastName(parts.slice(1).join(' ') || '');
-      }
-    }
-  }, [user]);
-
-  useEffect(() => {
     if (tab !== 'track' || !user) return;
     fetchSupportTickets(user.uid, user.email)
       .then((rows) => setTickets(rows))
@@ -304,7 +293,7 @@ export function SupportPage() {
                     type="text"
                     value={firstName}
                     onChange={(e) => setFirstName(e.target.value)}
-                    placeholder="Ex. Marie"
+                    placeholder="Prénom"
                     className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-slate-900 dark:text-slate-100 text-[14px] focus:outline-none focus:ring-2 focus:ring-slate-300 dark:focus:ring-slate-700"
                   />
                 </div>
@@ -317,7 +306,7 @@ export function SupportPage() {
                     type="text"
                     value={lastName}
                     onChange={(e) => setLastName(e.target.value)}
-                    placeholder="Ex. Dupont"
+                    placeholder="Nom"
                     className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-slate-900 dark:text-slate-100 text-[14px] focus:outline-none focus:ring-2 focus:ring-slate-300 dark:focus:ring-slate-700"
                   />
                 </div>
@@ -333,7 +322,7 @@ export function SupportPage() {
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="vous@exemple.fr"
+                    placeholder="Votre e-mail"
                     className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-slate-900 dark:text-slate-100 text-[14px] focus:outline-none focus:ring-2 focus:ring-slate-300 dark:focus:ring-slate-700"
                   />
                 </div>
