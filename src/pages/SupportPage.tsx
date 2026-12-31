@@ -139,6 +139,7 @@ export function SupportPage() {
       // Notify customer support via server-side SMTP endpoint (best-effort)
       let mailSent = false;
       let smtpConfigured = true;
+      let mailErr = '';
       try {
         const resp = await fetch('/api/support/send', {
           method: 'POST',
@@ -159,10 +160,16 @@ export function SupportPage() {
             })),
           }),
         });
-        if (resp.ok) {
+        const ct = resp.headers.get('content-type') || '';
+        if (resp.ok && ct.includes('application/json')) {
           mailSent = true;
         } else if (resp.status === 503) {
           smtpConfigured = false;
+        } else if (ct.includes('application/json')) {
+          const j = (await resp.json()) as { error?: string };
+          mailErr = j.error || '';
+        } else {
+          mailErr = 'Route API e-mail non déployée sur cet hébergement.';
         }
       } catch {
         smtpConfigured = false;
@@ -179,7 +186,10 @@ export function SupportPage() {
           'info'
         );
       } else {
-        pushToast(`Ticket ${ticket.ticketCode} enregistré (notification e-mail indisponible).`, 'warning');
+        pushToast(
+          `Ticket ${ticket.ticketCode} enregistré${mailErr ? ` (${mailErr})` : ' (notification e-mail indisponible)'}.`,
+          'warning'
+        );
       }
     } catch {
       pushToast('Erreur lors de l’envoi du ticket.', 'error');

@@ -107,14 +107,50 @@ export function ConsolePage() {
   const [replies, setReplies] = useState<TicketReply[]>([]);
   const [replyBody, setReplyBody] = useState('');
   const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
+  const [smtpMissing, setSmtpMissing] = useState<string[]>([]);
+  const [smtpError, setSmtpError] = useState<string | null>(null);
+  const [smtpVerified, setSmtpVerified] = useState<boolean | null>(null);
+  const [smtpTesting, setSmtpTesting] = useState(false);
+
+  const checkSmtpStatus = useCallback(async (verify = false) => {
+    if (verify) setSmtpTesting(true);
+    try {
+      const resp = await fetch(verify ? '/api/support/status?verify=1' : '/api/support/status');
+      const ct = resp.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) {
+        setSmtpConfigured(false);
+        setSmtpVerified(false);
+        setSmtpMissing([]);
+        setSmtpError(
+          'Route /api/support introuvable sur cet hébergement (redéployez sur Vercel avec le dossier /api et vercel.json mis à jour).'
+        );
+        return;
+      }
+      const d = (await resp.json()) as {
+        configured?: boolean;
+        missing?: string[];
+        verified?: boolean;
+        error?: string;
+      };
+      setSmtpConfigured(Boolean(d.configured));
+      setSmtpMissing(Array.isArray(d.missing) ? d.missing : []);
+      if (verify) {
+        setSmtpVerified(Boolean(d.verified));
+        setSmtpError(d.error || null);
+      }
+    } catch {
+      setSmtpConfigured(false);
+      setSmtpVerified(false);
+      setSmtpError('Impossible de joindre le relais serveur /api/support/status.');
+    } finally {
+      if (verify) setSmtpTesting(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (tab !== 'tickets') return;
-    fetch('/api/support/status')
-      .then((r) => (r.ok ? r.json() : { configured: false }))
-      .then((d: { configured?: boolean }) => setSmtpConfigured(Boolean(d.configured)))
-      .catch(() => setSmtpConfigured(false));
-  }, [tab]);
+    checkSmtpStatus(false);
+  }, [tab, checkSmtpStatus]);
 
   const loadBases = useCallback(async () => {
     if (!user || !emailVerified) return;
@@ -371,6 +407,7 @@ export function ConsolePage() {
 
       // Send email copy via server-side SMTP (best-effort)
       let mailSent = false;
+      let mailErr = '';
       try {
         const resp = await fetch('/api/support/send', {
           method: 'POST',
@@ -385,15 +422,25 @@ export function ConsolePage() {
           }),
         });
         mailSent = resp.ok;
+        if (!resp.ok) {
+          const ct = resp.headers.get('content-type') || '';
+          if (ct.includes('application/json')) {
+            const j = (await resp.json()) as { error?: string };
+            mailErr = j.error || '';
+          } else {
+            mailErr = 'Route API /api/support/send non déployée.';
+          }
+        }
       } catch {
         mailSent = false;
+        mailErr = 'Serveur e-mail inaccessible.';
       }
 
       pushToast(
         mailSent
           ? 'Réponse support enregistrée et envoyée par e-mail au client.'
-          : 'Réponse support enregistrée (notification e-mail SMTP non envoyée).',
-        mailSent ? 'success' : 'info'
+          : `Réponse enregistrée (e-mail non envoyé${mailErr ? ` : ${mailErr}` : ''}).`,
+        mailSent ? 'success' : 'warning'
       );
     } catch {
       pushToast('Erreur lors de l’envoi de la réponse.', 'error');
@@ -806,16 +853,31 @@ export function ConsolePage() {
                 {smtpConfigured !== null && (
                   <div
                     className={`rounded-xl border px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
-                      smtpConfigured
+                      smtpConfigured && smtpVerified !== false && !smtpError
                         ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
                         : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
                     }`}
                   >
                     <span>
-                      {smtpConfigured
-                        ? 'Relais e-mail SMTP actif : les tickets et réponses sont transmis automatiquement par e-mail.'
-                        : 'Relais e-mail SMTP non configuré : définissez SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM et SUPPORT_TO_EMAIL dans les secrets serveur (.env).'}
+                      {smtpError
+                        ? smtpError
+                        : smtpConfigured
+                          ? smtpVerified
+                            ? 'Relais e-mail SMTP actif et connexion vérifiée avec succès.'
+                            : 'Relais e-mail SMTP actif : les tickets et réponses sont transmis automatiquement par e-mail.'
+                          : `Relais e-mail SMTP non configuré${
+                              smtpMissing.length > 0 ? ` (manque : ${smtpMissing.join(', ')})` : ''
+                            }. Ajoutez les variables SMTP_* dans les secrets serveur (.env / Vercel) puis redéployez.`}
                     </span>
+                    <button
+                      type="button"
+                      disabled={smtpTesting}
+                      onClick={() => checkSmtpStatus(true)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-current/30 font-semibold hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-50 cursor-pointer shrink-0"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${smtpTesting ? 'animate-spin' : ''}`} />
+                      <span>{smtpTesting ? 'Test…' : 'Tester la connexion'}</span>
+                    </button>
                   </div>
                 )}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
