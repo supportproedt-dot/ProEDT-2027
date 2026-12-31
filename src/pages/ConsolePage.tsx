@@ -122,7 +122,7 @@ export function ConsolePage() {
         setSmtpVerified(false);
         setSmtpMissing([]);
         setSmtpError(
-          'Route /api/support introuvable sur cet hébergement (redéployez sur Vercel avec le dossier /api et vercel.json mis à jour).'
+          `Route /api/support indisponible (HTTP ${resp.status} · ${ct || 'format inconnu'}). Vérifiez que le déploiement inclut le dossier /api et le vercel.json à jour.`
         );
         return;
       }
