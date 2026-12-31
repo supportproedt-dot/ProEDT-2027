@@ -329,6 +329,9 @@ export async function saveRosterItem(
     if (typeof item.regime === 'string') {
       payload.regime = item.regime.trim().slice(0, 60);
     }
+    if (typeof item.subject === 'string') {
+      payload.subject = item.subject.trim().slice(0, 80);
+    }
     if (typeof item.accountLogin === 'string') {
       payload.accountLogin = item.accountLogin.slice(0, 60);
     }

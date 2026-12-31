@@ -155,7 +155,7 @@ service cloud.firestore {
     function isValidRosterItem(data, estId) {
       return data.keys().hasAll(['estId', 'kind', 'name', 'ownerId', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'estId', 'kind', 'name', 'firstName', 'lastName', 'code', 'className', 'regime', 'detail',
+          'estId', 'kind', 'name', 'firstName', 'lastName', 'code', 'className', 'regime', 'subject', 'detail',
           'email', 'capacity', 'average', 'birthDate', 'defaultRoom',
           'studentBookable', 'subjectColor',
           'accountLogin', 'accountPassword', 'accountSpace', 'accountActive', 'accountPasswordUpdatedAt',
@@ -169,6 +169,7 @@ service cloud.firestore {
         && isValidOptionalString(data, 'code', 40)
         && isValidOptionalString(data, 'className', 60)
         && isValidOptionalString(data, 'regime', 60)
+        && isValidOptionalString(data, 'subject', 80)
         && isValidOptionalString(data, 'detail', 240)
         && isValidOptionalString(data, 'email', 200)
         && isValidOptionalNumber(data, 'capacity')
@@ -544,7 +545,7 @@ service cloud.firestore {
             || (
               canManageEst(estId)
               && incoming().diff(existing()).affectedKeys().hasOnly([
-                'kind', 'name', 'firstName', 'lastName', 'code', 'className', 'regime', 'detail',
+                'kind', 'name', 'firstName', 'lastName', 'code', 'className', 'regime', 'subject', 'detail',
                 'email', 'capacity', 'average', 'birthDate', 'defaultRoom',
                 'studentBookable', 'subjectColor',
                 'accountLogin', 'accountPassword', 'accountSpace', 'accountActive', 'accountPasswordUpdatedAt',

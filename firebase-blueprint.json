@@ -62,6 +62,7 @@
         "code": { "type": "string", "maxLength": 40 },
         "className": { "type": "string", "maxLength": 60 },
         "regime": { "type": "string", "maxLength": 60 },
+        "subject": { "type": "string", "maxLength": 80 },
         "detail": { "type": "string", "maxLength": 240 },
         "email": { "type": "string", "maxLength": 200 },
         "capacity": { "type": "number" },

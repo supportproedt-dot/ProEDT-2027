@@ -197,13 +197,13 @@ export function parseImportFileToRows(
       let lastName = String(r.lastName || '').trim();
       let firstName = String(r.firstName || '').trim();
       const rawName = String(r.name || '').trim();
-      if (rowKind === 'student' && !lastName && !firstName && rawName) {
+      if ((rowKind === 'student' || rowKind === 'teacher') && !lastName && !firstName && rawName) {
         const sp = splitLegacyStudentName(rawName);
         lastName = sp.lastName;
         firstName = sp.firstName;
       }
       const name =
-        rowKind === 'student'
+        rowKind === 'student' || rowKind === 'teacher'
           ? [lastName.toUpperCase(), firstName].filter(Boolean).join(' ').trim() || rawName
           : rawName;
       rows.push({
@@ -225,7 +225,7 @@ export function parseImportFileToRows(
         startTime: '08:00',
         endTime: '08:55',
         weekType: 'AB',
-        subject: '',
+        subject: String(r.subject || '').trim(),
         teacherName: '',
         roomName: '',
         note: '',
@@ -243,7 +243,7 @@ export function parseImportFileToRows(
       let lastName = rawLast;
       let firstName = rawFirst;
       let name = rawLast;
-      if (rowKind === 'student') {
+      if (rowKind === 'student' || rowKind === 'teacher') {
         if (rawFirst) {
           name = [rawLast.toUpperCase(), rawFirst].filter(Boolean).join(' ').trim();
         } else if (rawLast) {
@@ -278,7 +278,6 @@ export function parseImportFileToRows(
           'detail',
           'details',
           'precision',
-          'discipline',
           'localisation',
           'remarques',
           'observations',
@@ -288,7 +287,7 @@ export function parseImportFileToRows(
         startTime: '08:00',
         endTime: '08:55',
         weekType: 'AB',
-        subject: '',
+        subject: pickField(rec, ['matiere', 'matieres', 'discipline', 'subject']),
         teacherName: '',
         roomName: '',
         note: '',
@@ -370,7 +369,7 @@ export function ImportWorkspace({
       return dup ? 'dup' : 'new';
     }
     const effectiveName =
-      r.kind === 'student'
+      r.kind === 'student' || r.kind === 'teacher'
         ? [r.lastName.trim().toUpperCase(), r.firstName.trim()].filter(Boolean).join(' ') || r.name.trim()
         : r.name.trim();
     if (!effectiveName) return 'invalid';
@@ -489,6 +488,17 @@ export function ImportWorkspace({
       );
       return;
     }
+    if (target === 'teacher') {
+      exportCsv(
+        'modele-professeurs',
+        ['Nom', 'Prénom', 'Date de naissance', 'Matière', 'Salle', 'Infos complémentaires'],
+        [
+          ['MARTIN', 'Jean-Luc', '1984-03-15', 'Mathématiques', 'Salle 101', 'Professeur principal 6ème A'],
+          ['BERNARD', 'Claire', '1989-11-22', 'Français', 'Salle 104', ''],
+        ]
+      );
+      return;
+    }
     if (target === 'edt') {
       exportCsv(
         'modele-edt',
@@ -498,13 +508,11 @@ export function ImportWorkspace({
       return;
     }
     const sample =
-      target === 'teacher'
-        ? [['Jean-Luc Martin', 'teacher', 'P001', '', '', 'Salle 101', '', 'Mathématiques']]
-        : target === 'room'
-          ? [['Salle 101', 'room', 'S101', '', '30', '', '', 'Bâtiment A']]
-          : target === 'subject'
-            ? [['Mathématiques', 'subject', 'MAT', '', '', 'Salle 101', '', '']]
-            : [['6ème A', 'class', '6A', '', '28', '', '', '']];
+      target === 'room'
+        ? [['Salle 101', 'room', 'S101', '', '30', '', '', 'Bâtiment A']]
+        : target === 'subject'
+          ? [['Mathématiques', 'subject', 'MAT', '', '', 'Salle 101', '', '']]
+          : [['6ème A', 'class', '6A', '', '28', '', '', '']];
     exportCsv(
       `modele-${target}`,
       ['Nom', 'Type', 'Code', 'Classe', 'Capacité', 'Salle par défaut', 'Date naissance', 'Détail'],
@@ -518,6 +526,14 @@ export function ImportWorkspace({
         `apercu-import-eleves-${est.slug}`,
         ['Nom', 'Prénom', 'Classe', 'Date de naissance', 'Régime', 'Infos complémentaires'],
         rows.map((r) => [r.lastName, r.firstName, r.className, r.birthDate, r.regime, r.detail])
+      );
+      return;
+    }
+    if (target === 'teacher') {
+      exportCsv(
+        `apercu-import-professeurs-${est.slug}`,
+        ['Nom', 'Prénom', 'Date de naissance', 'Matière', 'Salle', 'Infos complémentaires'],
+        rows.map((r) => [r.lastName, r.firstName, r.birthDate, r.subject, r.defaultRoom, r.detail])
       );
       return;
     }
@@ -787,6 +803,15 @@ export function ImportWorkspace({
                         <th className="py-2 px-2">Régime</th>
                         <th className="py-2 px-2">Infos complémentaires</th>
                       </>
+                    ) : target === 'teacher' ? (
+                      <>
+                        <th className="py-2 px-2">Nom *</th>
+                        <th className="py-2 px-2">Prénom *</th>
+                        <th className="py-2 px-2">Date naissance</th>
+                        <th className="py-2 px-2">Matière</th>
+                        <th className="py-2 px-2">Salle</th>
+                        <th className="py-2 px-2">Infos complémentaires</th>
+                      </>
                     ) : target === 'edt' ? (
                       <>
                         <th className="py-2 px-2">Jour</th>
@@ -897,6 +922,55 @@ export function ImportWorkspace({
                               value={row.detail}
                               onChange={(e) => updateRow(row.uid, { detail: e.target.value })}
                               placeholder="Allergies, PAI…"
+                              className={inputCls}
+                            />
+                          </td>
+                        </>
+                      ) : target === 'teacher' ? (
+                        <>
+                          <td className="py-1.5 px-1.5 min-w-[110px]">
+                            <input
+                              value={row.lastName}
+                              onChange={(e) => updateRow(row.uid, { lastName: e.target.value })}
+                              className={`${inputCls} uppercase`}
+                            />
+                          </td>
+                          <td className="py-1.5 px-1.5 min-w-[100px]">
+                            <input
+                              value={row.firstName}
+                              onChange={(e) => updateRow(row.uid, { firstName: e.target.value })}
+                              className={inputCls}
+                            />
+                          </td>
+                          <td className="py-1.5 px-1.5 min-w-[125px]">
+                            <input
+                              type="date"
+                              value={row.birthDate}
+                              onChange={(e) => updateRow(row.uid, { birthDate: e.target.value })}
+                              className={`${inputCls} font-mono`}
+                            />
+                          </td>
+                          <td className="py-1.5 px-1.5 min-w-[120px]">
+                            <input
+                              value={row.subject}
+                              onChange={(e) => updateRow(row.uid, { subject: e.target.value })}
+                              placeholder="Mathématiques…"
+                              className={inputCls}
+                            />
+                          </td>
+                          <td className="py-1.5 px-1.5 min-w-[100px]">
+                            <input
+                              value={row.defaultRoom}
+                              onChange={(e) => updateRow(row.uid, { defaultRoom: e.target.value })}
+                              placeholder="Salle 101"
+                              className={inputCls}
+                            />
+                          </td>
+                          <td className="py-1.5 px-1.5 min-w-[150px]">
+                            <input
+                              value={row.detail}
+                              onChange={(e) => updateRow(row.uid, { detail: e.target.value })}
+                              placeholder="Infos complémentaires…"
                               className={inputCls}
                             />
                           </td>

@@ -676,6 +676,8 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
         await syncCustomListValue('rooms', saved.name);
       } else if (saved.kind === 'teacher') {
         await syncCustomListValue('teachers', saved.name);
+        if (saved.subject) await syncCustomListValue('subjects', saved.subject);
+        if (saved.defaultRoom) await syncCustomListValue('rooms', saved.defaultRoom);
       } else if (saved.kind === 'student' && saved.className) {
         await ensureClassRosterItem(saved.className);
       }

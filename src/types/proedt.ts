@@ -140,6 +140,7 @@ export interface RosterItem {
   code?: string;
   className?: string;
   regime?: string; // Régime élève (Externe, Demi-pensionnaire, Interne...)
+  subject?: string; // Matière principale (professeurs)
   detail?: string;
   email?: string;
   capacity?: number;
