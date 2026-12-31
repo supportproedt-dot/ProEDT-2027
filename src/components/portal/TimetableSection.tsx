@@ -32,12 +32,14 @@ import {
   autoPickRoomSmart,
   buildSelectableWeeks,
   computeDurationMinutes,
+  formatSchoolWeekCode,
   formatTeacherInitials,
-  getIsoWeekNumber,
+  getDefaultSchoolYearStart,
   getIsoWeekRange,
   getSchoolDayFromIsoDate,
+  getSchoolWeekNumber,
+  getSchoolWeekParity,
   getTodayIso,
-  getWeekParityForDate,
   isSlotCancelledOnDate,
   isWednesdayAfternoon,
   minutesToTime,
@@ -129,10 +131,24 @@ export function TimetableSection({
   }, [subjects]);
 
   const todayIso = useMemo(() => getTodayIso(), []);
+  const schoolYearStart = useMemo(
+    () => settings.schoolYearStartDate || getDefaultSchoolYearStart(est.academicYear),
+    [settings.schoolYearStartDate, est.academicYear]
+  );
+  const currentSchoolParity = useMemo(
+    () => getSchoolWeekParity(todayIso, schoolYearStart, est.academicYear),
+    [todayIso, schoolYearStart, est.academicYear]
+  );
   const userPickedModeRef = useRef(false);
   const [filterMode, setFilterMode] = useState<FilterMode>(classes.length > 0 ? 'class' : 'all');
   const [filterValue, setFilterValue] = useState<string>(classes[0]?.name || '');
-  const [weekMode, setWeekMode] = useState<'AB' | 'A' | 'B'>(settings.currentWeek || 'A');
+  const [weekMode, setWeekMode] = useState<'AB' | 'A' | 'B'>(() =>
+    getSchoolWeekParity(
+      getTodayIso(),
+      settings.schoolYearStartDate || getDefaultSchoolYearStart(est.academicYear),
+      est.academicYear
+    )
+  );
   const [refDateIso, setRefDateIso] = useState<string>(() => getTodayIso());
   const [showInitials, setShowInitials] = useState<boolean>(settings.showTeacherInitials);
   const [showRooms, setShowRooms] = useState<boolean>(true);
@@ -178,13 +194,13 @@ export function TimetableSection({
     setShowInitials(settings.showTeacherInitials);
   }, [settings.showTeacherInitials]);
 
-  // Automatically stay on the current week's parity after page load/refresh
-  // until the user explicitly selects another week or annual mode.
+  // Automatically stay on the current school week's parity (Semaine 1 rentrée = A)
+  // after page load/refresh until the user explicitly selects another week or annual mode.
   useEffect(() => {
-    if (!userPickedModeRef.current && settings.currentWeek) {
-      setWeekMode(settings.currentWeek);
+    if (!userPickedModeRef.current) {
+      setWeekMode(currentSchoolParity);
     }
-  }, [settings.currentWeek]);
+  }, [currentSchoolParity]);
 
   const currentWeekRange = useMemo(() => getIsoWeekRange(todayIso), [todayIso]);
   const activeWeekRange = useMemo(() => getIsoWeekRange(refDateIso), [refDateIso]);
@@ -193,14 +209,17 @@ export function TimetableSection({
   );
 
   const selectableWeeks = useMemo(() => {
-    const base = buildSelectableWeeks(todayIso, settings.currentWeek || 'A', 30, 35);
+    const base = buildSelectableWeeks(
+      todayIso,
+      currentSchoolParity,
+      36,
+      40,
+      schoolYearStart,
+      est.academicYear
+    );
     if (activeWeekRange && !base.some((w) => w.mondayIso === activeWeekRange.startIso)) {
-      const wn = getIsoWeekNumber(activeWeekRange.startIso);
-      const parity = getWeekParityForDate(
-        activeWeekRange.startIso,
-        todayIso,
-        settings.currentWeek || 'A'
-      );
+      const wn = getSchoolWeekNumber(activeWeekRange.startIso, schoolYearStart, est.academicYear);
+      const parity = getSchoolWeekParity(activeWeekRange.startIso, schoolYearStart, est.academicYear);
       const dMon = new Date(`${activeWeekRange.startIso}T12:00:00`);
       const dFri = new Date(`${activeWeekRange.endIso}T12:00:00`);
       const fmtShort = (d: Date) =>
@@ -210,18 +229,18 @@ export function TimetableSection({
         fridayIso: activeWeekRange.endIso,
         weekNumber: wn,
         parity,
-        label: `S${wn} · ${fmtShort(dMon)} – ${fmtShort(dFri)} ${dMon.getFullYear()} (${parity})`,
+        label: `${formatSchoolWeekCode(wn)} · ${fmtShort(dMon)} – ${fmtShort(dFri)} ${dMon.getFullYear()} (${parity})`,
         isCurrent: false,
       };
       return [...base, custom].sort((a, b) => a.mondayIso.localeCompare(b.mondayIso));
     }
     return base;
-  }, [todayIso, settings.currentWeek, activeWeekRange]);
+  }, [todayIso, currentSchoolParity, schoolYearStart, est.academicYear, activeWeekRange]);
 
   const goToWeek = (targetIso: string) => {
     userPickedModeRef.current = true;
     setRefDateIso(targetIso);
-    const parity = getWeekParityForDate(targetIso, todayIso, settings.currentWeek || 'A');
+    const parity = getSchoolWeekParity(targetIso, schoolYearStart, est.academicYear);
     setWeekMode(parity);
   };
 
@@ -238,7 +257,7 @@ export function TimetableSection({
   const goToCurrentWeek = () => {
     userPickedModeRef.current = true;
     setRefDateIso(todayIso);
-    setWeekMode(settings.currentWeek || 'A');
+    setWeekMode(currentSchoolParity);
   };
 
   useEffect(() => {
@@ -926,7 +945,7 @@ export function TimetableSection({
               onClick={goToCurrentWeek}
               title="Revenir à la semaine en cours"
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
-                isOnCurrentWeek && weekMode === (settings.currentWeek || 'A')
+                isOnCurrentWeek && weekMode === currentSchoolParity
                   ? 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F161E] text-slate-400 dark:text-slate-500'
                   : 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] hover:opacity-90'
               }`}
@@ -946,7 +965,7 @@ export function TimetableSection({
                   setRefDateIso(val);
                   if (weekMode !== 'AB') {
                     userPickedModeRef.current = true;
-                    setWeekMode(getWeekParityForDate(val, todayIso, settings.currentWeek || 'A'));
+                    setWeekMode(getSchoolWeekParity(val, schoolYearStart, est.academicYear));
                   }
                 }}
                 className="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
@@ -1146,8 +1165,13 @@ export function TimetableSection({
             <h2 className="text-xs font-semibold text-slate-700 mt-0.5">{renderTitle()}</h2>
           </div>
           {activeWeekFilter !== 'AB' && (
-            <div className="text-right text-[10px] font-semibold text-slate-800 shrink-0">
-              Semaine {getIsoWeekNumber(refDateIso)}
+            <div className="text-right text-[10px] font-semibold text-slate-800 shrink-0" translate="no">
+              {(() => {
+                const wn = getSchoolWeekNumber(refDateIso, schoolYearStart, est.academicYear);
+                return wn >= 1
+                  ? `Semaine ${wn} (${activeWeekFilter})`
+                  : `Pré-rentrée (${activeWeekFilter})`;
+              })()}
             </div>
           )}
         </div>

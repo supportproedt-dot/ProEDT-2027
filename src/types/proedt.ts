@@ -83,6 +83,8 @@ export interface EstablishmentSettings {
   wednesdayAfternoonFree: boolean;
   wednesdayCutoffTime: string;
   currentWeek: 'A' | 'B';
+  /** Date de rentrée scolaire (YYYY-MM-DD) définissant Semaine 1 = A */
+  schoolYearStartDate?: string;
   allowCallAfterOnly: boolean;
   showTeacherInitials: boolean;
   staffPermissions: StaffPermissions;
@@ -232,6 +234,10 @@ export type CommKind = 'message' | 'news' | 'poll' | 'canteen' | 'activity' | 'r
 export interface CommAttachment {
   label: string;
   url: string;
+  fileName?: string;
+  fileSize?: number;
+  mimeType?: string;
+  dataUrl?: string;
 }
 
 export interface CanteenDayMenu {

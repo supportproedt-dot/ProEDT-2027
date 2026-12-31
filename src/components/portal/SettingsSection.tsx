@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Clock,
   Download,
+  FolderOpen,
   ListChecks,
   Palette,
   Plus,
@@ -19,7 +20,16 @@ import type {
   UserSpaceRole,
 } from '../../types/proedt';
 import { USER_ROLE_LABELS } from '../../types/proedt';
-import { CUSTOM_LIST_META, DEFAULT_CUSTOM_LISTS, mergeEstablishmentSettings } from '../../lib/portalUtils';
+import {
+  CUSTOM_LIST_META,
+  DEFAULT_CUSTOM_LISTS,
+  formatSchoolWeekCode,
+  getDefaultSchoolYearStart,
+  getSchoolWeekNumber,
+  getSchoolWeekParity,
+  getTodayIso,
+  mergeEstablishmentSettings,
+} from '../../lib/portalUtils';
 import { ListEditorInline } from './ManagedSelect';
 import { ImportExportBar } from './ImportExportBar';
 import { exportCsv, exportPdfTable } from '../../lib/importExport';
@@ -80,6 +90,54 @@ export function SettingsSection({
 
   // Admin: Isolated per-establishment settings draft
   const [draft, setDraft] = useState<EstablishmentSettings>(settings);
+  const logoInputRef = useRef<HTMLInputElement>(null);
+  const [logoStatus, setLogoStatus] = useState<string | null>(null);
+
+  const handleLogoFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setLogoStatus(null);
+    if (!/^image\/(png|jpeg|jpg|webp)$/i.test(file.type)) {
+      setLogoStatus('Format non supporté (utilisez PNG, JPG ou WebP).');
+      return;
+    }
+    const objUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Image illisible'));
+        el.src = objUrl;
+      });
+      const maxDim = 160;
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const w = Math.max(1, Math.round((img.width || 1) * scale));
+      const h = Math.max(1, Math.round((img.height || 1) * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas indisponible');
+      ctx.drawImage(img, 0, 0, w, h);
+      let dataUrl = canvas.toDataURL('image/png');
+      if (dataUrl.length > 18000) dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+      if (dataUrl.length > 18000) dataUrl = canvas.toDataURL('image/jpeg', 0.55);
+      if (dataUrl.length > 20000) {
+        setLogoStatus('Image trop complexe : choisissez un logo plus simple ou plus léger.');
+        return;
+      }
+      setDraft((prev) => ({
+        ...prev,
+        branding: { ...prev.branding, logoUrl: dataUrl },
+      }));
+      setLogoStatus(`Logo « ${file.name} » chargé — pensez à enregistrer.`);
+    } catch {
+      setLogoStatus('Impossible de lire ce fichier image.');
+    } finally {
+      URL.revokeObjectURL(objUrl);
+    }
+  };
 
   // Non-admin basic user preferences (localStorage)
   const prefsKey = `proedt_prefs_${est.slug}_${activeRole}`;
@@ -372,15 +430,47 @@ export function SettingsSection({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">Logo personnalisé (URL)</label>
-                <input
-                  value={draft.branding.logoUrl || ''}
-                  onChange={(e) =>
-                    setDraft({ ...draft, branding: { ...draft.branding, logoUrl: e.target.value } })
-                  }
-                  placeholder="https://..."
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
-                />
+                <label className="block text-xs font-medium mb-1">Logo personnalisé</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleLogoFilePick}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => logoInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[var(--accent)]/60 bg-white dark:bg-[#0F161E] text-[var(--accent-text)] text-xs font-semibold hover:bg-[var(--accent-soft)] cursor-pointer shrink-0"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    Parcourir…
+                  </button>
+                  <input
+                    value={draft.branding.logoUrl?.startsWith('data:') ? '(Logo fichier importé)' : draft.branding.logoUrl || ''}
+                    onChange={(e) =>
+                      setDraft({ ...draft, branding: { ...draft.branding, logoUrl: e.target.value } })
+                    }
+                    placeholder="Ou lien https://..."
+                    className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
+                  />
+                  {draft.branding.logoUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraft({ ...draft, branding: { ...draft.branding, logoUrl: '' } })
+                      }
+                      title="Supprimer le logo"
+                      className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-600 cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                {logoStatus && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{logoStatus}</p>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-medium mb-1">E-mail de contact</label>
@@ -442,7 +532,41 @@ export function SettingsSection({
           <div className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div>
-                <label className="block font-medium mb-1">Semaine active</label>
+                <label className="block font-medium mb-1">
+                  Date de rentrée scolaire (Semaine 1 = A)
+                </label>
+                <input
+                  type="date"
+                  value={draft.schoolYearStartDate || getDefaultSchoolYearStart(academicYear)}
+                  onChange={(e) => {
+                    const start = e.target.value;
+                    if (!start) return;
+                    const parityToday = getSchoolWeekParity(getTodayIso(), start, academicYear);
+                    setDraft({
+                      ...draft,
+                      schoolYearStartDate: start,
+                      currentWeek: parityToday,
+                    });
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] font-mono"
+                />
+                {(() => {
+                  const start = draft.schoolYearStartDate || getDefaultSchoolYearStart(academicYear);
+                  const today = getTodayIso();
+                  const wn = getSchoolWeekNumber(today, start, academicYear);
+                  const p = getSchoolWeekParity(today, start, academicYear);
+                  return (
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      Semaine en cours :{' '}
+                      <strong className="font-mono text-slate-700 dark:text-slate-200">
+                        {formatSchoolWeekCode(wn)} ({p})
+                      </strong>
+                    </p>
+                  );
+                })()}
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Semaine active (calculée)</label>
                 <select
                   value={draft.currentWeek}
                   onChange={(e) =>
@@ -453,6 +577,9 @@ export function SettingsSection({
                   <option value="A">Semaine A</option>
                   <option value="B">Semaine B</option>
                 </select>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  S1 (rentrée) = A, S2 = B, S3 = A…
+                </p>
               </div>
               <div>
                 <label className="block font-medium mb-1">Début mercredi libre</label>

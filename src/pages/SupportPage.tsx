@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { LifeBuoy, Mail, MessageSquare, Send } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { FolderOpen, LifeBuoy, Mail, MessageSquare, Paperclip, Send, Trash2 } from 'lucide-react';
 import { PublicLayout } from '../components/PublicLayout';
 import { useApp } from '../contexts/AppContext';
 import {
@@ -45,6 +45,49 @@ export function SupportPage() {
   const [replies, setReplies] = useState<TicketReply[]>([]);
   const [replyText, setReplyText] = useState('');
   const [searchCode, setSearchCode] = useState('');
+  const [attachments, setAttachments] = useState<
+    Array<{ filename: string; size: number; contentType: string; contentBase64: string }>
+  >([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handlePickFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (picked.length === 0) return;
+    const safeExt = /\.(pdf|png|jpe?g|webp|txt|csv|doc|docx|odt|xls|xlsx|ods|ppt|pptx|zip)$/i;
+    const currentTotal = attachments.reduce((sum, a) => sum + a.size, 0);
+    let runningTotal = currentTotal;
+    const next: typeof attachments = [];
+    for (const file of picked) {
+      if (attachments.length + next.length >= 5) {
+        pushToast('Maximum 5 pièces jointes par ticket.', 'warning');
+        break;
+      }
+      if (!safeExt.test(file.name)) {
+        pushToast(`Format non autorisé : ${file.name}`, 'warning');
+        continue;
+      }
+      if (runningTotal + file.size > 2 * 1024 * 1024) {
+        pushToast('Taille totale des pièces jointes limitée à 2 Mo.', 'warning');
+        continue;
+      }
+      const dataUrl = await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(file);
+      });
+      if (!dataUrl) continue;
+      runningTotal += file.size;
+      next.push({
+        filename: file.name,
+        size: file.size,
+        contentType: file.type || 'application/octet-stream',
+        contentBase64: dataUrl,
+      });
+    }
+    if (next.length > 0) setAttachments((prev) => [...prev, ...next]);
+  };
 
   useEffect(() => {
     if (user) {
@@ -85,20 +128,70 @@ export function SupportPage() {
     }
     setSubmitting(true);
     try {
+      const attSummary =
+        attachments.length > 0
+          ? `\n\nPièces jointes : ${attachments
+              .map((a) => `${a.filename} (${Math.max(1, Math.round(a.size / 1024))} Ko)`)
+              .join(', ')}`
+          : '';
+      const fullMessage = `${message}${attSummary}`;
       const ticket = await createSupportTicket({
         firstName,
         lastName,
         email,
         category,
         subject,
-        message,
+        message: fullMessage,
         ownerId: user.uid,
       });
       setCreatedCode(ticket.ticketCode);
+      setTickets((prev) => [ticket, ...prev]);
+
+      // Notify customer support via server-side SMTP endpoint (best-effort)
+      let mailSent = false;
+      let smtpConfigured = true;
+      try {
+        const resp = await fetch('/api/support/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: 'new_ticket',
+            ticketCode: ticket.ticketCode,
+            firstName,
+            lastName,
+            email,
+            category,
+            subject,
+            body: message,
+            attachments: attachments.map((a) => ({
+              filename: a.filename,
+              contentType: a.contentType,
+              contentBase64: a.contentBase64,
+            })),
+          }),
+        });
+        if (resp.ok) {
+          mailSent = true;
+        } else if (resp.status === 503) {
+          smtpConfigured = false;
+        }
+      } catch {
+        smtpConfigured = false;
+      }
+
       setSubject('');
       setMessage('');
-      setTickets((prev) => [ticket, ...prev]);
-      pushToast(`Ticket ${ticket.ticketCode} créé avec succès.`, 'success');
+      setAttachments([]);
+      if (mailSent) {
+        pushToast(`Ticket ${ticket.ticketCode} créé et transmis par e-mail.`, 'success');
+      } else if (!smtpConfigured) {
+        pushToast(
+          `Ticket ${ticket.ticketCode} enregistré dans ProEDT (SMTP non configuré pour l’envoi e-mail).`,
+          'info'
+        );
+      } else {
+        pushToast(`Ticket ${ticket.ticketCode} enregistré (notification e-mail indisponible).`, 'warning');
+      }
     } catch {
       pushToast('Erreur lors de l’envoi du ticket.', 'error');
     } finally {
@@ -291,6 +384,57 @@ export function SupportPage() {
                   placeholder="Décrivez votre demande en détail, sans limite de longueur…"
                   className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-slate-900 dark:text-slate-100 text-[14px] focus:outline-none focus:ring-2 focus:ring-slate-300 dark:focus:ring-slate-700 resize-y min-h-[180px]"
                 />
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[13px] font-medium text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5">
+                    <Paperclip className="w-3.5 h-3.5" />
+                    Pièces jointes (optionnel · max 5 fichiers / 2 Mo)
+                  </span>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    accept=".pdf,.doc,.docx,.odt,.xls,.xlsx,.ods,.ppt,.pptx,.csv,.txt,.png,.jpg,.jpeg,.webp,.zip"
+                    onChange={handlePickFiles}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--accent)]/60 bg-white dark:bg-[#0F161E] text-[var(--accent-text)] text-xs font-semibold hover:bg-[var(--accent-soft)] cursor-pointer"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    Parcourir un fichier…
+                  </button>
+                </div>
+                {attachments.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {attachments.map((att, idx) => (
+                      <span
+                        key={`${att.filename}-${idx}`}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-[#0F161E] border border-slate-200 dark:border-slate-700 text-xs"
+                      >
+                        <Paperclip className="w-3 h-3 text-slate-400" />
+                        <span className="max-w-[200px] truncate">{att.filename}</span>
+                        <span className="font-mono text-[10px] text-slate-400">
+                          ({Math.max(1, Math.round(att.size / 1024))} Ko)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAttachments((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="text-slate-400 hover:text-red-600 cursor-pointer"
+                          aria-label={`Retirer ${att.filename}`}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-4 pt-2">

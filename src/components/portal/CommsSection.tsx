@@ -1,8 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
+  Download,
   ExternalLink,
+  FolderOpen,
   Link2,
+  Paperclip,
   Pencil,
   Plus,
   Search,
@@ -78,6 +81,9 @@ export function CommsSection({
   const [attachments, setAttachments] = useState<CommAttachment[]>([]);
   const [attLabel, setAttLabel] = useState('');
   const [attUrl, setAttUrl] = useState('');
+  const [attNotice, setAttNotice] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const sessionBlobMapRef = useRef<Map<string, string>>(new Map());
 
   // Messages recipients state
   const [recipientGroups, setRecipientGroups] = useState<string[]>(['Tous']);
@@ -425,16 +431,86 @@ export function CommsSection({
             className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
           />
 
-          {/* Attachments & Links */}
-          <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 space-y-2">
-            <div className="text-[11px] font-semibold flex items-center gap-1.5">
-              <Link2 className="w-3.5 h-3.5" /> Documents &amp; liens joints (PDF, Drive, page web…)
+          {/* Attachments & Links (File Explorer + optional web link) */}
+          <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] font-semibold flex items-center gap-1.5">
+                <Paperclip className="w-3.5 h-3.5" /> Documents &amp; pièces jointes
+              </div>
+              <div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept=".pdf,.doc,.docx,.odt,.xls,.xlsx,.ods,.ppt,.pptx,.csv,.txt,.png,.jpg,.jpeg,.webp,.zip"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const files = Array.from(e.target.files || []);
+                    e.target.value = '';
+                    if (files.length === 0) return;
+                    setAttNotice(null);
+                    const added: CommAttachment[] = [];
+                    let largeCount = 0;
+                    for (const file of files) {
+                      const extSafe = /\.(pdf|png|jpe?g|webp|txt|csv|doc|docx|odt|xls|xlsx|ods|ppt|pptx|zip)$/i.test(file.name);
+                      if (!extSafe) continue;
+                      if (file.size <= 10 * 1024) {
+                        const dataUrl = await new Promise<string>((resolve) => {
+                          const r = new FileReader();
+                          r.onload = () => resolve(String(r.result || ''));
+                          r.onerror = () => resolve('');
+                          r.readAsDataURL(file);
+                        });
+                        added.push({
+                          label: file.name,
+                          url: '',
+                          fileName: file.name,
+                          fileSize: file.size,
+                          mimeType: file.type,
+                          dataUrl: dataUrl || undefined,
+                        });
+                      } else {
+                        const blobUrl = URL.createObjectURL(file);
+                        const key = `local://${file.name}#${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+                        sessionBlobMapRef.current.set(key, blobUrl);
+                        added.push({
+                          label: file.name,
+                          url: key,
+                          fileName: file.name,
+                          fileSize: file.size,
+                          mimeType: file.type,
+                        });
+                        largeCount++;
+                      }
+                    }
+                    if (added.length > 0) {
+                      setAttachments((prev) => [...prev, ...added]);
+                    }
+                    if (largeCount > 0) {
+                      setAttNotice(
+                        `${largeCount} fichier(s) volumineux sélectionné(s) : nom conservé et téléchargeable pendant la session (ou ajoutez un lien Drive ci-dessous pour le partage permanent).`
+                      );
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-[#0F161E] border border-[var(--accent)]/60 text-[var(--accent-text)] text-xs font-semibold hover:bg-[var(--accent-soft)] cursor-pointer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  Parcourir un fichier…
+                </button>
+              </div>
             </div>
             <div className="flex flex-col sm:flex-row gap-2">
+              <div className="text-[10.5px] text-slate-400 flex items-center gap-1 sm:hidden">
+                <Link2 className="w-3 h-3" /> Ou lien externe :
+              </div>
               <input
                 value={attLabel}
                 onChange={(e) => setAttLabel(e.target.value)}
-                placeholder="Nom du document ou du lien"
+                placeholder="Ou nom d’un lien externe (Drive, web…)"
                 className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
               />
               <input
@@ -448,20 +524,33 @@ export function CommsSection({
                 onClick={addAttachment}
                 className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
               >
-                Ajouter
+                Ajouter lien
               </button>
             </div>
+            {attNotice && (
+              <p className="text-[10.5px] text-amber-700 dark:text-amber-300">{attNotice}</p>
+            )}
             {attachments.length > 0 && (
               <ul className="space-y-1 text-xs">
                 {attachments.map((a, i) => (
-                  <li key={`${a.url}-${i}`} className="flex items-center justify-between">
-                    <span className="truncate font-medium">
-                      {a.label} — <span className="font-mono text-slate-400">{a.url}</span>
+                  <li key={`${a.label}-${i}`} className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-white dark:bg-[#0F161E] border border-slate-200 dark:border-slate-700">
+                    <span className="truncate font-medium inline-flex items-center gap-1.5">
+                      <Download className="w-3 h-3 text-[var(--accent-text)] shrink-0" />
+                      <span className="truncate">{a.label}</span>
+                      {a.fileSize ? (
+                        <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                          ({Math.max(1, Math.round(a.fileSize / 1024))} Ko)
+                        </span>
+                      ) : a.url ? (
+                        <span className="font-mono text-[10px] text-slate-400 truncate">
+                          {a.url}
+                        </span>
+                      ) : null}
                     </span>
                     <button
                       type="button"
                       onClick={() => setAttachments((p) => p.filter((_, idx) => idx !== i))}
-                      className="text-red-500 cursor-pointer"
+                      className="text-red-500 cursor-pointer shrink-0"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -817,18 +906,52 @@ export function CommsSection({
                 {/* Attachments */}
                 {meta.attachments && meta.attachments.length > 0 && (
                   <div className="flex flex-wrap gap-2 pt-1">
-                    {meta.attachments.map((att, idx) => (
-                      <a
-                        key={`${att.url}-${idx}`}
-                        href={safeUrl(att.url)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)]"
-                      >
-                        <ExternalLink className="w-3 h-3" />
-                        {att.label}
-                      </a>
-                    ))}
+                    {meta.attachments.map((att, idx) => {
+                      const localBlobUrl = att.url?.startsWith('local://')
+                        ? sessionBlobMapRef.current.get(att.url)
+                        : undefined;
+                      const rawHref = att.dataUrl || localBlobUrl || (att.url?.startsWith('local://') ? '' : att.url);
+                      const href = safeUrl(rawHref);
+                      const isDownloadable = Boolean(att.dataUrl || localBlobUrl);
+                      const sizeLabel = att.fileSize
+                        ? ` (${Math.max(1, Math.round(att.fileSize / 1024))} Ko)`
+                        : '';
+                      if (href === '#') {
+                        return (
+                          <span
+                            key={`${att.label}-${idx}`}
+                            title="Fichier joint lors d’une session précédente (non stocké dans le cloud)"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-500 dark:text-slate-400"
+                          >
+                            <Paperclip className="w-3 h-3" />
+                            <span>
+                              {att.label}
+                              {sizeLabel}
+                            </span>
+                          </span>
+                        );
+                      }
+                      return (
+                        <a
+                          key={`${att.url || att.label}-${idx}`}
+                          href={href}
+                          download={isDownloadable ? att.fileName || att.label : undefined}
+                          target={isDownloadable ? undefined : '_blank'}
+                          rel={isDownloadable ? undefined : 'noopener noreferrer'}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)]"
+                        >
+                          {isDownloadable ? (
+                            <Download className="w-3 h-3" />
+                          ) : (
+                            <ExternalLink className="w-3 h-3" />
+                          )}
+                          <span>
+                            {att.label}
+                            {sizeLabel}
+                          </span>
+                        </a>
+                      );
+                    })}
                   </div>
                 )}
 

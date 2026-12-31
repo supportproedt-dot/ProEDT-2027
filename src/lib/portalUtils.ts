@@ -399,11 +399,75 @@ export function shiftIsoDate(isoDate: string, days: number): string {
   return formatLocalIso(d);
 }
 
+export function getDefaultSchoolYearStart(academicYear?: string): string {
+  const match = (academicYear || '').match(/\b(20\d{2})\b/);
+  const year = match
+    ? Number(match[1])
+    : new Date().getMonth() >= 7
+      ? new Date().getFullYear()
+      : new Date().getFullYear() - 1;
+  return `${year}-09-01`;
+}
+
+export function getSchoolWeekStartIso(schoolYearStartDate?: string, academicYear?: string): string {
+  const baseIso = schoolYearStartDate || getDefaultSchoolYearStart(academicYear);
+  const range = getIsoWeekRange(baseIso);
+  if (range) return range.startIso;
+  const fallback = getIsoWeekRange(getDefaultSchoolYearStart(academicYear));
+  return fallback ? fallback.startIso : baseIso;
+}
+
+/**
+ * Returns the week offset relative to the school start Monday (rentrée):
+ * Rentrée week = 1 (Semaine 1), next week = 2, etc.
+ * Weeks before rentrée return 0, -1, -2...
+ */
+export function getSchoolWeekNumber(
+  isoDate: string,
+  schoolYearStartDate?: string,
+  academicYear?: string
+): number {
+  const targetRange = getIsoWeekRange(isoDate);
+  const startMonIso = getSchoolWeekStartIso(schoolYearStartDate, academicYear);
+  if (!targetRange || !startMonIso) return getIsoWeekNumber(isoDate);
+  const tMon = new Date(`${targetRange.startIso}T12:00:00`).getTime();
+  const sMon = new Date(`${startMonIso}T12:00:00`).getTime();
+  const diffWeeks = Math.round((tMon - sMon) / (7 * 86400000));
+  return diffWeeks >= 0 ? diffWeeks + 1 : diffWeeks;
+}
+
+/**
+ * Strictly anchors Semaine 1 (rentrée scolaire) = A, Semaine 2 = B, Semaine 3 = A, etc.
+ */
+export function getSchoolWeekParity(
+  isoDate: string,
+  schoolYearStartDate?: string,
+  academicYear?: string
+): 'A' | 'B' {
+  const targetRange = getIsoWeekRange(isoDate);
+  const startMonIso = getSchoolWeekStartIso(schoolYearStartDate, academicYear);
+  if (!targetRange || !startMonIso) return 'A';
+  const tMon = new Date(`${targetRange.startIso}T12:00:00`).getTime();
+  const sMon = new Date(`${startMonIso}T12:00:00`).getTime();
+  const diffWeeks = Math.round((tMon - sMon) / (7 * 86400000));
+  return Math.abs(diffWeeks) % 2 === 0 ? 'A' : 'B';
+}
+
+export function formatSchoolWeekCode(weekNumber: number): string {
+  if (weekNumber >= 1) return `S${weekNumber}`;
+  return `PR${weekNumber === 0 ? '-1' : weekNumber - 1}`;
+}
+
 export function getWeekParityForDate(
   targetIso: string,
   currentIso: string,
-  currentParity: 'A' | 'B'
+  currentParity: 'A' | 'B',
+  schoolYearStartDate?: string,
+  academicYear?: string
 ): 'A' | 'B' {
+  if (schoolYearStartDate) {
+    return getSchoolWeekParity(targetIso, schoolYearStartDate, academicYear);
+  }
   const targetRange = getIsoWeekRange(targetIso);
   const currentRange = getIsoWeekRange(currentIso);
   if (!targetRange || !currentRange) return currentParity;
@@ -427,7 +491,9 @@ export function buildSelectableWeeks(
   todayIso: string,
   currentParity: 'A' | 'B',
   weeksBefore = 30,
-  weeksAfter = 35
+  weeksAfter = 35,
+  schoolYearStartDate?: string,
+  academicYear?: string
 ): SelectableWeek[] {
   const curRange = getIsoWeekRange(todayIso);
   if (!curRange) return [];
@@ -439,20 +505,29 @@ export function buildSelectableWeeks(
     const friIso = shiftIsoDate(monIso, 4);
     const dMon = new Date(`${monIso}T12:00:00`);
     const dFri = new Date(`${friIso}T12:00:00`);
-    const wn = getIsoWeekNumber(monIso);
-    const parity: 'A' | 'B' =
-      Math.abs(offset) % 2 === 0 ? currentParity : currentParity === 'A' ? 'B' : 'A';
+    const wn = schoolYearStartDate
+      ? getSchoolWeekNumber(monIso, schoolYearStartDate, academicYear)
+      : getIsoWeekNumber(monIso);
+    const parity: 'A' | 'B' = schoolYearStartDate
+      ? getSchoolWeekParity(monIso, schoolYearStartDate, academicYear)
+      : Math.abs(offset) % 2 === 0
+        ? currentParity
+        : currentParity === 'A'
+          ? 'B'
+          : 'A';
     const isCurrent = offset === 0;
     const yearSuffix =
       dMon.getFullYear() !== new Date(`${curRange.startIso}T12:00:00`).getFullYear()
         ? ` ${dMon.getFullYear()}`
         : '';
+    const code = schoolYearStartDate ? formatSchoolWeekCode(wn) : `S${wn}`;
+    const rentreeTag = schoolYearStartDate && wn === 1 ? ' · Rentrée' : '';
     list.push({
       mondayIso: monIso,
       fridayIso: friIso,
       weekNumber: wn,
       parity,
-      label: `S${wn} · ${fmtShort(dMon)} – ${fmtShort(dFri)}${yearSuffix} (${parity})${isCurrent ? ' — En cours' : ''}`,
+      label: `${code} · ${fmtShort(dMon)} – ${fmtShort(dFri)}${yearSuffix} (${parity})${rentreeTag}${isCurrent ? ' — En cours' : ''}`,
       isCurrent,
     });
   }
@@ -711,11 +786,16 @@ export function parseCommMeta(item: CommItem | null | undefined): CommMeta {
   }
 }
 
+const SAFE_DATA_URL_RE =
+  /^data:(application\/pdf|image\/(png|jpeg|jpg|webp)|text\/(plain|csv)|application\/zip);base64,/i;
+
 export function safeUrl(url: string): string {
   const trimmed = (url || '').trim();
   if (!trimmed) return '#';
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   if (trimmed.startsWith('/')) return trimmed;
+  if (/^blob:/i.test(trimmed)) return trimmed;
+  if (SAFE_DATA_URL_RE.test(trimmed)) return trimmed;
   return '#';
 }
 

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Download, FileText, Plus, Search, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Download, FileText, FolderOpen, Plus, Search, X } from 'lucide-react';
 import { PublicLayout } from '../components/PublicLayout';
 import { useApp } from '../contexts/AppContext';
 import { INITIAL_DOCS } from '../data/seedData';
@@ -19,6 +19,31 @@ export function DocumentationPage() {
   const [fileName, setFileName] = useState('');
   const [fileType, setFileType] = useState<PublicDoc['fileType']>('PDF');
   const [contentText, setContentText] = useState('');
+  const docFileInputRef = useRef<HTMLInputElement>(null);
+
+  const handlePickDocFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setFileName(file.name);
+    if (!title.trim()) {
+      setTitle(file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '));
+    }
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    if (ext === 'pdf') setFileType('PDF');
+    else if (ext === 'doc' || ext === 'docx' || ext === 'odt') setFileType('DOCX');
+    else if (ext === 'md') setFileType('MD');
+    else setFileType('TXT');
+    if (ext === 'txt' || ext === 'md' || ext === 'csv') {
+      try {
+        const text = await file.text();
+        setContentText(text.slice(0, 15000));
+      } catch {
+        // ignore read error
+      }
+    }
+    pushToast(`Fichier « ${file.name} » sélectionné.`, 'success');
+  };
 
   useEffect(() => {
     fetchPublicDocs()
@@ -233,12 +258,29 @@ export function DocumentationPage() {
                 <option value="TXT">TXT</option>
               </select>
             </div>
-            <input
-              value={fileName}
-              onChange={(e) => setFileName(e.target.value)}
-              placeholder="Nom du fichier (ex. Guide_Rentree.pdf)"
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
-            />
+            <div className="flex items-center gap-2">
+              <input
+                ref={docFileInputRef}
+                type="file"
+                accept=".pdf,.doc,.docx,.odt,.md,.txt,.csv"
+                onChange={handlePickDocFile}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => docFileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[var(--accent)]/60 bg-white dark:bg-[#0F161E] text-[var(--accent-text)] text-xs font-semibold hover:bg-[var(--accent-soft)] cursor-pointer shrink-0"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                Parcourir…
+              </button>
+              <input
+                value={fileName}
+                onChange={(e) => setFileName(e.target.value)}
+                placeholder="Nom du fichier sélectionné…"
+                className="flex-1 min-w-0 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
+              />
+            </div>
             <input
               value={description}
               onChange={(e) => setDescription(e.target.value)}

@@ -106,6 +106,15 @@ export function ConsolePage() {
   const [activeTicket, setActiveTicket] = useState<SupportTicket | null>(null);
   const [replies, setReplies] = useState<TicketReply[]>([]);
   const [replyBody, setReplyBody] = useState('');
+  const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (tab !== 'tickets') return;
+    fetch('/api/support/status')
+      .then((r) => (r.ok ? r.json() : { configured: false }))
+      .then((d: { configured?: boolean }) => setSmtpConfigured(Boolean(d.configured)))
+      .catch(() => setSmtpConfigured(false));
+  }, [tab]);
 
   const loadBases = useCallback(async () => {
     if (!user || !emailVerified) return;
@@ -341,12 +350,14 @@ export function ConsolePage() {
   const handleTicketReply = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeTicket || !user || !replyBody.trim()) return;
+    const text = replyBody.trim();
+    const authorName = user.displayName || 'Support ProEDT';
     try {
       const rep = await addTicketReply(activeTicket.id, {
-        authorName: user.displayName || 'Support ProEDT',
+        authorName,
         authorId: user.uid,
         isSupport: true,
-        body: replyBody.trim(),
+        body: text,
       });
       if (activeTicket.status === 'open') {
         await updateTicketStatus(activeTicket.id, 'answered');
@@ -357,7 +368,33 @@ export function ConsolePage() {
       }
       setReplies((prev) => [...prev, rep]);
       setReplyBody('');
-      pushToast('Réponse support envoyée.', 'success');
+
+      // Send email copy via server-side SMTP (best-effort)
+      let mailSent = false;
+      try {
+        const resp = await fetch('/api/support/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: 'reply',
+            ticketCode: activeTicket.ticketCode,
+            email: activeTicket.email,
+            subject: activeTicket.subject,
+            authorName,
+            body: text,
+          }),
+        });
+        mailSent = resp.ok;
+      } catch {
+        mailSent = false;
+      }
+
+      pushToast(
+        mailSent
+          ? 'Réponse support enregistrée et envoyée par e-mail au client.'
+          : 'Réponse support enregistrée (notification e-mail SMTP non envoyée).',
+        mailSent ? 'success' : 'info'
+      );
     } catch {
       pushToast('Erreur lors de l’envoi de la réponse.', 'error');
     }
@@ -765,6 +802,22 @@ export function ConsolePage() {
             ) : tab === 'personnalisation' && isSuperAdmin ? (
               <SiteCustomizerTab />
             ) : (
+              <div className="space-y-4">
+                {smtpConfigured !== null && (
+                  <div
+                    className={`rounded-xl border px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                      smtpConfigured
+                        ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                        : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                    }`}
+                  >
+                    <span>
+                      {smtpConfigured
+                        ? 'Relais e-mail SMTP actif : les tickets et réponses sont transmis automatiquement par e-mail.'
+                        : 'Relais e-mail SMTP non configuré : définissez SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM et SUPPORT_TO_EMAIL dans les secrets serveur (.env).'}
+                    </span>
+                  </div>
+                )}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <div className="lg:col-span-5 bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-2xl divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
                   {tickets.length === 0 ? (
@@ -847,6 +900,7 @@ export function ConsolePage() {
                     </div>
                   )}
                 </div>
+              </div>
               </div>
             )}
           </>
