@@ -103,6 +103,7 @@ export function TimetableSection({
   canEditOwnOnly,
   onSaveSlot,
   onDeleteSlot,
+  onOpenImportTab,
 }: {
   est: Establishment;
   roster: RosterItem[];
@@ -117,6 +118,7 @@ export function TimetableSection({
     isUpdate: boolean
   ) => Promise<void>;
   onDeleteSlot: (id: string) => Promise<void>;
+  onOpenImportTab?: (text: string, file: File) => void;
 }) {
   const classes = useMemo(() => roster.filter((r) => r.kind === 'class'), [roster]);
   const teachers = useMemo(() => roster.filter((r) => r.kind === 'teacher'), [roster]);
@@ -1216,6 +1218,10 @@ export function TimetableSection({
                 )
               }
               onImportFile={async (text, file) => {
+                if (onOpenImportTab) {
+                  onOpenImportTab(text, file);
+                  return 'Ouvert dans l’onglet Importation.';
+                }
                 let count = 0;
                 const validDays: SchoolDay[] = activeDays;
                 if (file.name.toLowerCase().endsWith('.json')) {

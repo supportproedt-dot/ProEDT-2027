@@ -21,6 +21,7 @@ import type {
   UserSpaceRole,
 } from '../../types/proedt';
 import {
+  getActiveSchoolDays,
   getSchoolDayFromIsoDate,
   getTodayIso,
   parseCommMeta,
@@ -29,11 +30,17 @@ import { TimetableSection } from './TimetableSection';
 import { ManagedSelect } from './ManagedSelect';
 import { ImportExportBar } from './ImportExportBar';
 import {
+  ImportWorkspace,
+  type ImportDraftRow,
+  type ImportHistoryEntry,
+  type ImportTargetKind,
+  parseImportFileToRows,
+} from './ImportWorkspace';
+import {
   exportCsv,
   exportJson,
   exportPdfTable,
-  parseCsvRecords,
-  pickField,
+  readFileAsText,
   slugifyFilename,
 } from '../../lib/importExport';
 
@@ -86,9 +93,15 @@ export function ResourcesSection({
   onDeleteReservation: (id: string) => Promise<void>;
 }) {
   const [subTab, setSubTab] = useState<
-    'edt' | 'classes' | 'eleves' | 'equipes' | 'salles' | 'reservations' | 'matieres'
+    'edt' | 'classes' | 'eleves' | 'equipes' | 'salles' | 'reservations' | 'matieres' | 'importation'
   >('edt');
   const [search, setSearch] = useState('');
+
+  // Dedicated Importation tab state
+  const [importTarget, setImportTarget] = useState<ImportTargetKind>('student');
+  const [importFileName, setImportFileName] = useState('');
+  const [importRows, setImportRows] = useState<ImportDraftRow[]>([]);
+  const [importHistory, setImportHistory] = useState<ImportHistoryEntry[]>([]);
 
   // Roster create/edit modal
   const [editItem, setEditItem] = useState<Partial<RosterItem> & { kind: RosterKind } | null>(null);
@@ -151,19 +164,6 @@ export function ResourcesSection({
   }, [effectiveResRoom, resDate, resSlot, selectedDay, schedule, startOfSelectedSlot, reservations]);
 
   const STUDENT_REGIMES = ['Externe', 'Demi-pensionnaire', 'Interne', 'Autre'];
-
-  const normalizeImportBirthDate = (raw: string): string => {
-    const s = (raw || '').trim();
-    if (!s) return '';
-    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-    const fr = s.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})$/);
-    if (fr) {
-      const dd = fr[1].padStart(2, '0');
-      const mm = fr[2].padStart(2, '0');
-      return `${fr[3]}-${mm}-${dd}`;
-    }
-    return s;
-  };
 
   const splitStudentName = (item: Partial<RosterItem>): { lastName: string; firstName: string } => {
     if (item.lastName || item.firstName) {
@@ -436,6 +436,17 @@ export function ResourcesSection({
             { id: 'equipes', label: 'Professeurs' },
             { id: 'salles', label: 'Salles' },
             { id: 'matieres', label: 'Matières' },
+            ...(canManageRoster || canEditEdt
+              ? [
+                  {
+                    id: 'importation',
+                    label:
+                      importRows.length > 0
+                        ? `Importation (${importRows.length})`
+                        : 'Importation',
+                  },
+                ]
+              : []),
           ].map((t) => (
             <button
               key={t.id}
@@ -465,6 +476,154 @@ export function ResourcesSection({
           canEditOwnOnly={canEditOwnEdtOnly}
           onSaveSlot={onSaveSlot}
           onDeleteSlot={onDeleteSlot}
+          onOpenImportTab={(text, file) => {
+            const parsed = parseImportFileToRows(
+              text,
+              file.name,
+              'edt',
+              getActiveSchoolDays(settings)
+            );
+            setImportTarget('edt');
+            setImportFileName(file.name);
+            setImportRows(parsed);
+            setSubTab('importation');
+          }}
+        />
+      )}
+
+      {subTab === 'importation' && (
+        <ImportWorkspace
+          est={est}
+          settings={settings}
+          roster={roster}
+          schedule={schedule}
+          canManageRoster={canManageRoster}
+          canEditEdt={canEditEdt}
+          target={importTarget}
+          fileName={importFileName}
+          rows={importRows}
+          history={importHistory}
+          onChangeTarget={(next) => {
+            setImportTarget(next);
+            setImportRows([]);
+            setImportFileName('');
+          }}
+          onChangeRows={setImportRows}
+          onLoadFile={async (file, tgt) => {
+            const text = await readFileAsText(file);
+            const parsed = parseImportFileToRows(
+              text,
+              file.name,
+              tgt,
+              getActiveSchoolDays(settings)
+            );
+            if (parsed.length === 0) {
+              throw new Error('Aucune ligne valide trouvée dans ce fichier.');
+            }
+            setImportTarget(tgt);
+            setImportFileName(file.name);
+            setImportRows(parsed);
+          }}
+          onCommitImport={async () => {
+            let imported = 0;
+            let skipped = 0;
+            for (const row of importRows) {
+              if (!row.selected) {
+                skipped++;
+                continue;
+              }
+              if (row.target === 'edt') {
+                if (!row.subject.trim() || !row.className.trim()) {
+                  skipped++;
+                  continue;
+                }
+                await onSaveSlot(
+                  {
+                    day: row.day,
+                    startTime: row.startTime || '08:00',
+                    endTime: row.endTime || '08:55',
+                    subject: row.subject.trim(),
+                    className: row.className.trim(),
+                    teacherName: row.teacherName.trim() || 'À définir',
+                    roomName: row.roomName.trim(),
+                    status: 'normal',
+                    weekType: row.weekType || 'AB',
+                    isExceptional: Boolean(row.isExceptional),
+                    exceptionDate: row.exceptionDate || undefined,
+                    cancelledDates: [],
+                    color: '',
+                    note: row.note.trim(),
+                    replacementTeacher: '',
+                    replacementRoom: '',
+                  },
+                  false
+                );
+                imported++;
+              } else {
+                const isStudent = row.kind === 'student';
+                const lastName = row.lastName.trim();
+                const firstName = row.firstName.trim();
+                const effectiveName = isStudent
+                  ? [lastName.toUpperCase(), firstName].filter(Boolean).join(' ').trim() ||
+                    row.name.trim()
+                  : row.name.trim();
+                if (!effectiveName) {
+                  skipped++;
+                  continue;
+                }
+                await onSaveRoster(
+                  {
+                    kind: row.kind,
+                    name: effectiveName,
+                    ...(isStudent
+                      ? {
+                          firstName,
+                          lastName,
+                          regime: row.regime.trim(),
+                        }
+                      : {}),
+                    code: row.code.trim(),
+                    className: row.className.trim(),
+                    capacity: Number(row.capacity) || 0,
+                    defaultRoom: row.defaultRoom.trim(),
+                    birthDate: row.birthDate.trim(),
+                    detail: row.detail.trim(),
+                  },
+                  false
+                );
+                imported++;
+              }
+            }
+            const now = new Date();
+            setImportHistory((prev) => [
+              {
+                id: `hist-${Date.now()}`,
+                fileName: importFileName || 'Saisie manuelle',
+                target: importTarget,
+                importedCount: imported,
+                skippedCount: skipped,
+                at: `${now.toLocaleDateString('fr-FR')} ${now.toLocaleTimeString('fr-FR', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}`,
+              },
+              ...prev.slice(0, 14),
+            ]);
+            setImportRows([]);
+            setImportFileName('');
+          }}
+          onClearSession={() => {
+            setImportRows([]);
+            setImportFileName('');
+          }}
+          onGoToTarget={(tgt) => {
+            if (tgt === 'edt') setSubTab('edt');
+            else if (tgt === 'student') setSubTab('eleves');
+            else if (tgt === 'class') setSubTab('classes');
+            else if (tgt === 'teacher') setSubTab('equipes');
+            else if (tgt === 'room') setSubTab('salles');
+            else if (tgt === 'subject') setSubTab('matieres');
+          }}
         />
       )}
 
@@ -678,7 +837,7 @@ export function ResourcesSection({
         </div>
       )}
 
-      {subTab !== 'edt' && subTab !== 'reservations' && (
+      {subTab !== 'edt' && subTab !== 'reservations' && subTab !== 'importation' && (
         <div className="bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
           <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 no-print">
             <div className="relative w-full sm:w-64">
@@ -823,7 +982,7 @@ export function ResourcesSection({
                   );
                 }}
                 onImportFile={async (text, file) => {
-                  const defaultKind: RosterKind =
+                  const targetKind: ImportTargetKind =
                     subTab === 'classes'
                       ? 'class'
                       : subTab === 'eleves'
@@ -833,104 +992,18 @@ export function ResourcesSection({
                           : subTab === 'salles'
                             ? 'room'
                             : 'subject';
-                  let imported = 0;
-                  if (file.name.toLowerCase().endsWith('.json')) {
-                    const parsed = JSON.parse(text) as Array<Partial<RosterItem>>;
-                    if (!Array.isArray(parsed)) throw new Error('Le fichier JSON doit contenir un tableau.');
-                    for (const row of parsed) {
-                      const rowKind = (row.kind as RosterKind) || defaultKind;
-                      const lastName = String(row.lastName || '').trim();
-                      const firstName = String(row.firstName || '').trim();
-                      const nm =
-                        rowKind === 'student' && (lastName || firstName)
-                          ? [lastName.toUpperCase(), firstName].filter(Boolean).join(' ')
-                          : String(row.name || '').trim();
-                      if (!nm) continue;
-                      await onSaveRoster(
-                        {
-                          kind: rowKind,
-                          name: nm,
-                          ...(rowKind === 'student'
-                            ? {
-                                firstName,
-                                lastName,
-                                regime: String(row.regime || '').trim(),
-                              }
-                            : {}),
-                          code: row.code || '',
-                          className: row.className || '',
-                          capacity: Number(row.capacity) || 0,
-                          defaultRoom: row.defaultRoom || '',
-                          birthDate: normalizeImportBirthDate(row.birthDate || ''),
-                          detail: row.detail || '',
-                        },
-                        false
-                      );
-                      imported++;
-                    }
-                  } else {
-                    const { records } = parseCsvRecords(text);
-                    for (const rec of records) {
-                      const kindRaw = pickField(rec, ['type', 'kind']) as RosterKind;
-                      const validKinds: RosterKind[] = ['class', 'group', 'student', 'teacher', 'staff', 'room', 'subject', 'material'];
-                      const rowKind: RosterKind = validKinds.includes(kindRaw) ? kindRaw : defaultKind;
-                      const rawLast = pickField(rec, ['nom', 'nomdefamille', 'lastname', 'name', 'libelle', 'intitule', 'eleve']);
-                      const rawFirst = pickField(rec, ['prenom', 'firstname']);
-                      let nm = rawLast;
-                      let firstName = rawFirst;
-                      let lastName = rawLast;
-                      if (rowKind === 'student') {
-                        if (rawFirst) {
-                          nm = [rawLast.toUpperCase(), rawFirst].filter(Boolean).join(' ').trim();
-                        } else if (rawLast) {
-                          const sp = splitStudentName({ name: rawLast });
-                          lastName = sp.lastName;
-                          firstName = sp.firstName;
-                          nm = rawLast.trim();
-                        }
-                      }
-                      if (!nm) continue;
-                      await onSaveRoster(
-                        {
-                          kind: rowKind,
-                          name: nm,
-                          ...(rowKind === 'student'
-                            ? {
-                                firstName: firstName || '',
-                                lastName: lastName || '',
-                                regime: pickField(rec, ['regime', 'regimes', 'pension', 'statut']),
-                              }
-                            : {}),
-                          code: pickField(rec, ['code', 'id']),
-                          className: pickField(rec, ['classe', 'class', 'classname']),
-                          capacity: Number(pickField(rec, ['capacite', 'capacity', 'places'])) || 0,
-                          defaultRoom: pickField(rec, ['sallepardefaut', 'salle', 'defaultroom', 'room']),
-                          birthDate: normalizeImportBirthDate(
-                            pickField(rec, ['datedenaissance', 'datenaissance', 'naissance', 'birthdate', 'ddn'])
-                          ),
-                          detail: pickField(rec, [
-                            'infoscomplementaires',
-                            'infocomplementaire',
-                            'informationscomplementaires',
-                            'infos',
-                            'info',
-                            'detail',
-                            'details',
-                            'precision',
-                            'discipline',
-                            'localisation',
-                            'remarques',
-                            'observations',
-                            'note',
-                          ]),
-                        },
-                        false
-                      );
-                      imported++;
-                    }
-                  }
-                  if (imported === 0) throw new Error('Aucune ligne valide trouvée.');
-                  return `${imported} fiche${imported > 1 ? 's' : ''} importée${imported > 1 ? 's' : ''}.`;
+                  const parsed = parseImportFileToRows(
+                    text,
+                    file.name,
+                    targetKind,
+                    getActiveSchoolDays(settings)
+                  );
+                  if (parsed.length === 0) throw new Error('Aucune ligne valide trouvée.');
+                  setImportTarget(targetKind);
+                  setImportFileName(file.name);
+                  setImportRows(parsed);
+                  setSubTab('importation');
+                  return `${parsed.length} ligne${parsed.length > 1 ? 's' : ''} ouverte${parsed.length > 1 ? 's' : ''} dans l’onglet Importation.`;
                 }}
               />
             {canManageRoster && (
