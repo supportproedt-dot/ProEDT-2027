@@ -4,10 +4,13 @@ import {
   Cake,
   CalendarClock,
   CheckCircle2,
+  Download,
+  FileDown,
   Pencil,
   Plus,
   Search,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import type {
@@ -107,6 +110,10 @@ export function ResourcesSection({
   const [editItem, setEditItem] = useState<Partial<RosterItem> & { kind: RosterKind } | null>(null);
   const [isEditingRoster, setIsEditingRoster] = useState(false);
 
+  // Class students consultation modal
+  const [viewingClass, setViewingClass] = useState<RosterItem | null>(null);
+  const [classStudentSearch, setClassStudentSearch] = useState('');
+
   // Room reservation form
   const rooms = useMemo(() => roster.filter((r) => r.kind === 'room'), [roster]);
   const classes = useMemo(() => roster.filter((r) => r.kind === 'class'), [roster]);
@@ -174,7 +181,29 @@ export function ResourcesSection({
     return { lastName: parts[0], firstName: parts.slice(1).join(' ') };
   };
 
-  const handleOpenAddRoster = (kind: RosterKind) => {
+  const getStudentsForClass = (cls: RosterItem): RosterItem[] => {
+    const targetName = (cls.name || '').trim().toLowerCase();
+    const targetCode = (cls.code || '').trim().toLowerCase();
+    const parentName = cls.kind === 'group' ? (cls.className || '').trim().toLowerCase() : '';
+    const allStudents = roster.filter((r) => r.kind === 'student');
+    const direct = allStudents.filter((s) => {
+      const sc = (s.className || '').trim().toLowerCase();
+      if (!sc) return false;
+      return sc === targetName || (Boolean(targetCode) && sc === targetCode);
+    });
+    const matched =
+      direct.length > 0 || !parentName
+        ? direct
+        : allStudents.filter((s) => (s.className || '').trim().toLowerCase() === parentName);
+    return matched.sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+  };
+
+  const handleOpenClassStudents = (cls: RosterItem) => {
+    setClassStudentSearch('');
+    setViewingClass(cls);
+  };
+
+  const handleOpenAddRoster = (kind: RosterKind, presetClassName?: string) => {
     setIsEditingRoster(false);
     setEditItem({
       kind,
@@ -182,7 +211,7 @@ export function ResourcesSection({
       firstName: '',
       lastName: '',
       code: '',
-      className: classes[0]?.name || '',
+      className: presetClassName ?? (classes[0]?.name || ''),
       regime: kind === 'student' ? 'Demi-pensionnaire' : '',
       detail: '',
       email: '',
@@ -264,6 +293,7 @@ export function ResourcesSection({
     emptyText: string,
     opts?: {
       showClass?: boolean;
+      showStudentCount?: boolean;
       showBirthDate?: boolean;
       showTeacherRoom?: boolean;
       showRoomFlag?: boolean;
@@ -301,6 +331,7 @@ export function ResourcesSection({
               <th className="py-2.5 px-4">Code</th>
               {opts?.showAccountLogin && <th className="py-2.5 px-4">Identifiant</th>}
               {opts?.showClass && <th className="py-2.5 px-4">Classe</th>}
+              {opts?.showStudentCount && <th className="py-2.5 px-4">Élèves</th>}
               {opts?.showBirthDate && <th className="py-2.5 px-4">Naissance</th>}
               {opts?.showRegime && <th className="py-2.5 px-4">Régime</th>}
               {opts?.showTeacherRoom && <th className="py-2.5 px-4">Salle habituelle</th>}
@@ -315,10 +346,23 @@ export function ResourcesSection({
             {list.map((item) => {
               const studentBookable =
                 item.studentBookable || settings.studentBookableRoomIds.includes(item.id);
+              const classStudentsCount = opts?.showStudentCount
+                ? getStudentsForClass(item).length
+                : 0;
               return (
                 <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                   <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-slate-100">
-                    {item.name}
+                    {opts?.showStudentCount ? (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenClassStudents(item)}
+                        className="text-left hover:text-[var(--accent-text)] hover:underline cursor-pointer"
+                      >
+                        {item.name}
+                      </button>
+                    ) : (
+                      item.name
+                    )}
                   </td>
                   <td className="py-2.5 px-4 font-mono text-xs text-slate-500">
                     {item.code || '—'}
@@ -331,6 +375,19 @@ export function ResourcesSection({
                   {opts?.showClass && (
                     <td className="py-2.5 px-4 text-slate-600 dark:text-slate-300">
                       {item.className || '—'}
+                    </td>
+                  )}
+                  {opts?.showStudentCount && (
+                    <td className="py-2.5 px-4">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenClassStudents(item)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F161E] hover:border-[var(--accent)] hover:text-[var(--accent-text)] text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap"
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        <span className="tabular-nums">{classStudentsCount}</span>
+                        <span>Consulter</span>
+                      </button>
                     </td>
                   )}
                   {opts?.showBirthDate && (
@@ -1098,7 +1155,7 @@ export function ResourcesSection({
             renderTable(
               roster.filter((r) => r.kind === 'class' || r.kind === 'group'),
               'Aucune classe enregistrée.',
-              { showClass: true }
+              { showClass: true, showStudentCount: true }
             )}
           {subTab === 'eleves' &&
             renderTable(
@@ -1127,10 +1184,263 @@ export function ResourcesSection({
         </div>
       )}
 
+      {/* Class students consultation modal */}
+      {viewingClass && (() => {
+        const classStudents = getStudentsForClass(viewingClass);
+        const cq = classStudentSearch.trim().toLowerCase();
+        const filteredStudents = classStudents.filter(
+          (s) =>
+            !cq ||
+            s.name.toLowerCase().includes(cq) ||
+            (s.firstName || '').toLowerCase().includes(cq) ||
+            (s.lastName || '').toLowerCase().includes(cq) ||
+            (s.regime || '').toLowerCase().includes(cq) ||
+            (s.detail || '').toLowerCase().includes(cq) ||
+            (s.accountLogin || '').toLowerCase().includes(cq)
+        );
+        const regimeCounts = classStudents.reduce<Record<string, number>>((acc, s) => {
+          const rg = (s.regime || 'Non renseigné').trim() || 'Non renseigné';
+          acc[rg] = (acc[rg] || 0) + 1;
+          return acc;
+        }, {});
+        const exportRows = () =>
+          filteredStudents.map((s) => {
+            const split = splitStudentName(s);
+            return [
+              split.lastName,
+              split.firstName,
+              s.className || viewingClass.name,
+              s.birthDate || '',
+              s.regime || '',
+              s.detail || '',
+              s.accountLogin || '',
+            ];
+          });
+        const exportHeaders = [
+          'Nom',
+          'Prénom',
+          'Classe',
+          'Date de naissance',
+          'Régime',
+          'Infos complémentaires',
+          'Identifiant',
+        ];
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4"
+            onClick={() => setViewingClass(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-4xl max-h-[85vh] flex flex-col bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-[var(--accent)]/10 text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                    <Users className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100 truncate">
+                      Élèves — {viewingClass.name}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {viewingClass.kind === 'group' ? 'Groupe' : 'Classe'}
+                      {viewingClass.code ? ` · Code ${viewingClass.code}` : ''}
+                      {viewingClass.className ? ` · Rattachement ${viewingClass.className}` : ''}
+                      {' · '}
+                      <span className="font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
+                        {classStudents.length}
+                        {viewingClass.capacity ? ` / ${viewingClass.capacity}` : ''} élève
+                        {classStudents.length > 1 ? 's' : ''}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setViewingClass(null)}
+                  aria-label="Fermer"
+                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F161E]/60">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={classStudentSearch}
+                    onChange={(e) => setClassStudentSearch(e.target.value)}
+                    placeholder="Rechercher un élève (nom, prénom, régime, identifiant)…"
+                    className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={filteredStudents.length === 0}
+                    onClick={() =>
+                      exportCsv(
+                        `eleves_${slugifyFilename(viewingClass.name)}.csv`,
+                        exportHeaders,
+                        exportRows()
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-medium disabled:opacity-40 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" /> CSV
+                  </button>
+                  <button
+                    type="button"
+                    disabled={filteredStudents.length === 0}
+                    onClick={() =>
+                      exportPdfTable({
+                        title: `Liste des élèves — ${viewingClass.name}`,
+                        estName: est.name,
+                        headers: exportHeaders,
+                        rows: exportRows(),
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-medium disabled:opacity-40 cursor-pointer"
+                  >
+                    <FileDown className="w-3.5 h-3.5" /> PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const clsName = viewingClass.name;
+                      setViewingClass(null);
+                      setSearch(clsName);
+                      setSubTab('eleves');
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-medium cursor-pointer"
+                  >
+                    Ouvrir dans Élèves
+                  </button>
+                  {canManageRoster && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAddRoster('student', viewingClass.name)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Ajouter un élève
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-auto">
+                {filteredStudents.length === 0 ? (
+                  <div className="p-10 text-center space-y-3">
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      {classStudents.length === 0
+                        ? `Aucun élève affecté à « ${viewingClass.name} ».`
+                        : 'Aucun élève ne correspond à votre recherche.'}
+                    </p>
+                    {canManageRoster && classStudents.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenAddRoster('student', viewingClass.name)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Ajouter un élève dans cette classe
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <table className="w-full text-sm text-left border-collapse">
+                    <thead className="sticky top-0 bg-white dark:bg-[#131B24] z-10">
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                        <th className="py-2.5 px-4">Élève</th>
+                        <th className="py-2.5 px-4">Naissance</th>
+                        <th className="py-2.5 px-4">Régime</th>
+                        <th className="py-2.5 px-4">Identifiant</th>
+                        <th className="py-2.5 px-4">Infos complémentaires</th>
+                        {canManageRoster && <th className="py-2.5 px-4 text-right">Actions</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {filteredStudents.map((st) => (
+                        <tr key={st.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-slate-100">
+                            {st.name}
+                          </td>
+                          <td className="py-2.5 px-4 text-xs font-mono text-slate-500 whitespace-nowrap">
+                            {st.birthDate ? (
+                              <span className="inline-flex items-center gap-1">
+                                <Cake className="w-3 h-3 text-pink-500" />
+                                {st.birthDate}
+                              </span>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-slate-300">
+                            {st.regime || '—'}
+                          </td>
+                          <td className="py-2.5 px-4 font-mono text-xs text-[var(--accent-text)]">
+                            {st.accountLogin || '—'}
+                          </td>
+                          <td className="py-2.5 px-4 text-xs text-slate-500 dark:text-slate-400">
+                            {st.detail || '—'}
+                          </td>
+                          {canManageRoster && (
+                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditRoster(st)}
+                                aria-label={`Modifier ${st.name}`}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-[var(--accent-text)] hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteRoster(st.id)}
+                                aria-label={`Supprimer ${st.name}`}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F161E]/60 text-xs text-slate-500 dark:text-slate-400">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-medium text-slate-700 dark:text-slate-200 tabular-nums">
+                    {filteredStudents.length} / {classStudents.length} affiché
+                    {filteredStudents.length > 1 ? 's' : ''}
+                  </span>
+                  {Object.entries(regimeCounts).map(([rg, count]) => (
+                    <span key={rg}>
+                      {rg} : <strong className="tabular-nums text-slate-700 dark:text-slate-200">{count}</strong>
+                    </span>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setViewingClass(null)}
+                  className="px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131B24] text-slate-700 dark:text-slate-200 font-medium cursor-pointer"
+                >
+                  Fermer
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Add / Edit roster modal */}
       {editItem && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4"
           onClick={() => setEditItem(null)}
         >
           <form
