@@ -87,16 +87,30 @@ html {
     width: 100% !important;
     min-width: 0 !important;
     table-layout: fixed !important;
-    border-collapse: collapse !important;
+    border-collapse: separate !important;
+    border-spacing: 0 !important;
+    border-top: 1px solid #475569 !important;
+    border-left: 1px solid #475569 !important;
     font-size: 9.5px !important;
   }
   .edt-print-table th,
   .edt-print-table td {
-    border: 1px solid #94a3b8 !important;
+    border-top: 0 !important;
+    border-left: 0 !important;
+    border-right: 1px solid #64748b !important;
+    border-bottom: 1px solid #64748b !important;
+    background-clip: padding-box !important;
     padding: 2.5px 3px !important;
     vertical-align: top !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+  }
+  .edt-print-table thead th {
+    border-bottom: 1.5px solid #475569 !important;
+  }
+  .edt-print-table th:first-child,
+  .edt-print-table tbody td:first-child {
+    border-right: 1px solid #475569 !important;
   }
   .edt-print-table tbody tr {
     page-break-inside: avoid !important;

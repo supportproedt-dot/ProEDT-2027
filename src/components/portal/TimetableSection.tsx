@@ -1369,16 +1369,16 @@ export function TimetableSection({
           )}
         </div>
 
-        <table className="edt-print-table w-full min-w-[780px] table-fixed border-collapse text-xs">
+        <table className="edt-print-table w-full min-w-[780px] table-fixed border-separate border-spacing-0 border-t border-l border-slate-300 dark:border-slate-700 text-xs">
           <thead>
             <tr>
-              <th className="w-20 p-2 border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 text-center font-semibold text-slate-600 dark:text-slate-300">
+              <th className="w-20 p-2 border-r border-b border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 text-center font-semibold text-slate-600 dark:text-slate-300">
                 Horaire
               </th>
               {SCHOOL_DAYS.map((day) => (
                 <th
                   key={day}
-                  className={`p-2 border border-slate-200 dark:border-slate-700 text-center font-bold ${
+                  className={`p-2 border-r border-b border-slate-300 dark:border-slate-700 text-center font-bold ${
                     refDay === day
                       ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                       : 'bg-slate-100 dark:bg-slate-800/80 text-slate-800 dark:text-slate-200'
@@ -1525,7 +1525,7 @@ export function TimetableSection({
 
               return (
                 <tr key={ts.id}>
-                  <td className="relative p-1.5 border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 text-center align-middle font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-400">
+                  <td className="relative p-1.5 border-r border-b border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 text-center align-middle font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-400">
                     {renderBreakBars(true)}
                     <div className="font-bold text-slate-800 dark:text-slate-200">{ts.start}</div>
                     <div>{ts.end}</div>
@@ -1543,7 +1543,7 @@ export function TimetableSection({
                       return (
                         <td
                           key={day}
-                          className="relative edt-wed-free h-[74px] p-1 border border-slate-200 dark:border-slate-700 bg-slate-200/75 dark:bg-slate-800/60 text-center align-middle select-none"
+                          className="relative edt-wed-free h-[74px] p-1 border-r border-b border-slate-300 dark:border-slate-700 bg-slate-200/75 dark:bg-slate-800/60 text-center align-middle select-none"
                           onDoubleClick={() => canEditEdt && openCreateModal(day, ts.start, ts.end)}
                         >
                           {renderBreakBars(false)}
@@ -1601,7 +1601,7 @@ export function TimetableSection({
                               weekType: activeWeekFilter === 'AB' ? 'AB' : activeWeekFilter,
                             });
                           }}
-                          className={`relative overflow-visible h-[74px] p-1 border border-slate-200 dark:border-slate-700 align-top transition-colors ${
+                          className={`relative overflow-visible h-[74px] p-1 border-r border-b border-slate-300 dark:border-slate-700 align-top transition-colors ${
                             wedFree
                               ? 'bg-slate-200/50 dark:bg-slate-800/40'
                               : 'bg-white dark:bg-[#131B24]'
