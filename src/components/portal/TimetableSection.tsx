@@ -56,7 +56,7 @@ import {
   pickField,
 } from '../../lib/importExport';
 
-type FilterMode = 'class' | 'teacher' | 'room' | 'all';
+type FilterMode = 'class' | 'teacher' | 'room' | 'staff' | 'student';
 
 interface ContextMenuState {
   x: number;
@@ -122,8 +122,35 @@ export function TimetableSection({
 }) {
   const classes = useMemo(() => roster.filter((r) => r.kind === 'class'), [roster]);
   const teachers = useMemo(() => roster.filter((r) => r.kind === 'teacher'), [roster]);
+  const staffMembers = useMemo(
+    () =>
+      roster
+        .filter((r) => r.kind === 'staff')
+        .sort((a, b) => a.name.localeCompare(b.name, 'fr')),
+    [roster]
+  );
+  const students = useMemo(
+    () =>
+      roster
+        .filter((r) => r.kind === 'student')
+        .sort((a, b) => a.name.localeCompare(b.name, 'fr')),
+    [roster]
+  );
   const rooms = useMemo(() => roster.filter((r) => r.kind === 'room'), [roster]);
   const subjects = useMemo(() => roster.filter((r) => r.kind === 'subject'), [roster]);
+
+  const studentClassFilterOptions = useMemo(() => {
+    const set = new Set<string>();
+    students.forEach((s) => {
+      const c = (s.className || '').trim();
+      if (c) set.add(c);
+    });
+    classes.forEach((c) => {
+      const n = c.name.trim();
+      if (n) set.add(n);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [students, classes]);
 
   const subjectColorMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -143,8 +170,31 @@ export function TimetableSection({
     [todayIso, schoolYearStart, est.academicYear]
   );
   const userPickedModeRef = useRef(false);
-  const [filterMode, setFilterMode] = useState<FilterMode>(classes.length > 0 ? 'class' : 'all');
+  const [filterMode, setFilterMode] = useState<FilterMode>('class');
   const [filterValue, setFilterValue] = useState<string>(classes[0]?.name || '');
+  const [studentClassFilter, setStudentClassFilter] = useState<string>('');
+
+  const filteredStudentsList = useMemo(() => {
+    if (!studentClassFilter) return students;
+    const target = studentClassFilter.trim().toLowerCase();
+    return students.filter((s) => (s.className || '').trim().toLowerCase() === target);
+  }, [students, studentClassFilter]);
+
+  const selectedStudent = useMemo(
+    () =>
+      filterMode === 'student'
+        ? students.find((s) => s.id === filterValue || s.name === filterValue) || null
+        : null,
+    [filterMode, filterValue, students]
+  );
+
+  const selectedStaff = useMemo(
+    () =>
+      filterMode === 'staff'
+        ? staffMembers.find((s) => s.id === filterValue || s.name === filterValue) || null
+        : null,
+    [filterMode, filterValue, staffMembers]
+  );
   const [weekMode, setWeekMode] = useState<'AB' | 'A' | 'B'>(() =>
     getSchoolWeekParity(
       getTodayIso(),
@@ -390,8 +440,12 @@ export function TimetableSection({
       setFilterValue(teachers[0].name);
     } else if (filterMode === 'room' && !filterValue && rooms.length > 0) {
       setFilterValue(rooms[0].name);
+    } else if (filterMode === 'staff' && !filterValue && staffMembers.length > 0) {
+      setFilterValue(staffMembers[0].name);
+    } else if (filterMode === 'student' && !filterValue && filteredStudentsList.length > 0) {
+      setFilterValue(filteredStudentsList[0].id);
     }
-  }, [filterMode, filterValue, classes, teachers, rooms]);
+  }, [filterMode, filterValue, classes, teachers, rooms, staffMembers, filteredStudentsList]);
 
   // Close context menu on outside click / Esc
   useEffect(() => {
@@ -429,10 +483,26 @@ export function TimetableSection({
 
   const filteredSlots = useMemo(() => {
     const weekRange = getIsoWeekRange(refDateIso);
+    const norm = (v?: string) => (v || '').trim().toLowerCase();
     return schedule.filter((s) => {
-      if (filterMode === 'class' && filterValue && s.className !== filterValue) return false;
-      if (filterMode === 'teacher' && filterValue && s.teacherName !== filterValue) return false;
-      if (filterMode === 'room' && filterValue && s.roomName !== filterValue) return false;
+      if (filterMode === 'class' && filterValue && norm(s.className) !== norm(filterValue)) {
+        return false;
+      }
+      if (filterMode === 'teacher' && filterValue && norm(s.teacherName) !== norm(filterValue)) {
+        return false;
+      }
+      if (filterMode === 'room' && filterValue && norm(s.roomName) !== norm(filterValue)) {
+        return false;
+      }
+      if (filterMode === 'staff') {
+        const targetName = selectedStaff?.name || filterValue;
+        if (!targetName || norm(s.teacherName) !== norm(targetName)) return false;
+      }
+      if (filterMode === 'student') {
+        if (!selectedStudent) return false;
+        const stClass = norm(selectedStudent.className);
+        if (!stClass || norm(s.className) !== stClass) return false;
+      }
 
       const wt = s.weekType || 'AB';
       if (activeWeekFilter === 'AB') {
@@ -452,7 +522,7 @@ export function TimetableSection({
       if (activeWeekFilter === 'B' && wt === 'A') return false;
       return true;
     });
-  }, [schedule, filterMode, filterValue, activeWeekFilter, refDateIso]);
+  }, [schedule, filterMode, filterValue, selectedStaff, selectedStudent, activeWeekFilter, refDateIso]);
 
   const timeSlots = useMemo(() => {
     return [...settings.timeSlots].sort(
@@ -530,16 +600,22 @@ export function TimetableSection({
     const defaultTeacher =
       filterMode === 'teacher' && filterValue
         ? filterValue
-        : canEditOwnOnly && currentTeacherName
-          ? currentTeacherName
-          : teachers[0]?.name || 'À définir';
+        : filterMode === 'staff' && (selectedStaff?.name || filterValue)
+          ? selectedStaff?.name || filterValue
+          : canEditOwnOnly && currentTeacherName
+            ? currentTeacherName
+            : teachers[0]?.name || 'À définir';
     const defaultSubject = subjects[0]?.name || 'Mathématiques';
     const initialDraft: Partial<ScheduleSlot> = {
       day,
       startTime,
       endTime,
       className:
-        filterMode === 'class' && filterValue ? filterValue : classes[0]?.name || '6ème A',
+        filterMode === 'class' && filterValue
+          ? filterValue
+          : filterMode === 'student' && selectedStudent?.className
+            ? selectedStudent.className
+            : classes[0]?.name || '6ème A',
       subject: defaultSubject,
       teacherName: defaultTeacher,
       status: 'normal',
@@ -795,6 +871,13 @@ export function TimetableSection({
       const cat = activeRole === 'personnel' ? 'Personnel' : 'Professeur';
       return `${cat} — ${filterValue}`;
     }
+    if (filterMode === 'staff' && (selectedStaff?.name || filterValue)) {
+      const label = selectedStaff?.name || filterValue;
+      return `Personnel — ${label}${selectedStaff?.detail ? ` (${selectedStaff.detail})` : ''}`;
+    }
+    if (filterMode === 'student' && selectedStudent) {
+      return `Élève — ${selectedStudent.name}${selectedStudent.className ? ` (${selectedStudent.className})` : ''}`;
+    }
     if (filterMode === 'room' && filterValue) {
       const cleanRoom = filterValue.replace(/^salle\s+/i, '').trim() || filterValue;
       return `Salle — ${cleanRoom}`;
@@ -1033,44 +1116,114 @@ export function TimetableSection({
               onChange={(e) => {
                 const next = e.target.value as FilterMode;
                 setFilterMode(next);
+                setStudentClassFilter('');
                 if (next === 'class') setFilterValue(classes[0]?.name || '');
                 else if (next === 'teacher') setFilterValue(teachers[0]?.name || '');
                 else if (next === 'room') setFilterValue(rooms[0]?.name || '');
-                else setFilterValue('');
+                else if (next === 'staff') setFilterValue(staffMembers[0]?.name || '');
+                else if (next === 'student') setFilterValue(students[0]?.id || '');
               }}
+              aria-label="Catégorie d’affichage EDT"
               className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-medium"
             >
               <option value="class">Par classe</option>
               <option value="teacher">Par professeur</option>
               <option value="room">Par salle</option>
-              <option value="all">Tout afficher</option>
+              <option value="staff">Par personnel</option>
+              <option value="student">Par élève</option>
             </select>
 
-            {filterMode !== 'all' && (
+            {filterMode === 'student' && (
               <select
-                value={filterValue}
-                onChange={(e) => setFilterValue(e.target.value)}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-medium min-w-[140px]"
+                value={studentClassFilter}
+                onChange={(e) => {
+                  const nextCls = e.target.value;
+                  setStudentClassFilter(nextCls);
+                  const matching = nextCls
+                    ? students.filter(
+                        (s) =>
+                          (s.className || '').trim().toLowerCase() ===
+                          nextCls.trim().toLowerCase()
+                      )
+                    : students;
+                  setFilterValue(matching[0]?.id || '');
+                }}
+                aria-label="Filtrer les élèves par classe"
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-medium min-w-[130px]"
               >
+                <option value="">Toutes les classes</option>
+                {studentClassFilterOptions.map((clsName) => (
+                  <option key={clsName} value={clsName}>
+                    {clsName}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <select
+              value={filterValue}
+              onChange={(e) => setFilterValue(e.target.value)}
+              aria-label="Sélectionner l’élément à afficher"
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-medium min-w-[150px]"
+            >
                 {filterMode === 'class' &&
-                  (classes.length ? classes : [{ name: '6ème A' }]).map((c) => (
-                    <option key={c.name} value={c.name}>
-                      {c.name}
-                    </option>
+                  (classes.length > 0 ? (
+                    classes.map((c) => (
+                      <option key={c.id} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))
+                  ) : (
+                    <option value="">Aucune classe</option>
                   ))}
                 {filterMode === 'teacher' &&
-                  teachers.map((t) => (
-                    <option key={t.id} value={t.name}>
-                      {t.name}
-                    </option>
+                  (teachers.length > 0 ? (
+                    teachers.map((t) => (
+                      <option key={t.id} value={t.name}>
+                        {t.name}
+                      </option>
+                    ))
+                  ) : (
+                    <option value="">Aucun professeur</option>
                   ))}
                 {filterMode === 'room' &&
-                  rooms.map((r) => (
-                    <option key={r.id} value={r.name}>
-                      {r.name}
-                    </option>
+                  (rooms.length > 0 ? (
+                    rooms.map((r) => (
+                      <option key={r.id} value={r.name}>
+                        {r.name}
+                      </option>
+                    ))
+                  ) : (
+                    <option value="">Aucune salle</option>
                   ))}
-              </select>
+                {filterMode === 'staff' &&
+                  (staffMembers.length > 0 ? (
+                    staffMembers.map((st) => (
+                      <option key={st.id} value={st.name}>
+                        {st.name}
+                        {st.detail ? ` — ${st.detail}` : ''}
+                      </option>
+                    ))
+                  ) : (
+                    <option value="">Aucun personnel</option>
+                  ))}
+                {filterMode === 'student' &&
+                  (filteredStudentsList.length > 0 ? (
+                    filteredStudentsList.map((el) => (
+                      <option key={el.id} value={el.id}>
+                        {el.name}
+                        {!studentClassFilter && el.className ? ` (${el.className})` : ''}
+                      </option>
+                    ))
+                  ) : (
+                    <option value="">Aucun élève</option>
+                  ))}
+            </select>
+
+            {filterMode === 'student' && selectedStudent && !selectedStudent.className && (
+              <span className="text-[11px] text-amber-700 dark:text-amber-400 font-medium">
+                Aucune classe attribuée à cet élève
+              </span>
             )}
 
             <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden text-xs">
