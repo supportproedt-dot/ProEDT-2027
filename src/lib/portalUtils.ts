@@ -251,25 +251,45 @@ export function mergeEstablishmentSettings(
 
 /**
  * Formats teacher name with first-name initial(s), handling compound first names:
- * - "M. Jean-Luc Martin" -> "J.-L. Martin"
- * - "Mme Marie-Claire Dupont" -> "M.-C. Dupont"
- * - "Laurent Bernard" -> "L. Bernard"
+ * - "M. Jean-Luc Martin" -> "MARTIN J.-L."
+ * - "MARTIN Jean-Luc" -> "MARTIN J.-L."
+ * - "Mme Marie-Claire Dupont" -> "DUPONT M.-C."
+ * - "Laurent Bernard" -> "BERNARD L."
  */
-export function formatTeacherInitials(rawName: string): string {
+export function formatTeacherInitials(
+  rawName: string,
+  explicit?: { firstName?: string; lastName?: string } | null
+): string {
+  const formatFirstInitials = (first: string): string =>
+    first
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((word) =>
+        word
+          .split('-')
+          .filter(Boolean)
+          .map((p) => `${p.charAt(0).toUpperCase()}.`)
+          .join('-')
+      )
+      .join(' ');
+
+  if (explicit?.lastName?.trim() || explicit?.firstName?.trim()) {
+    const ln = (explicit.lastName || '').trim().toUpperCase();
+    const init = explicit.firstName?.trim() ? formatFirstInitials(explicit.firstName) : '';
+    const out = [ln, init].filter(Boolean).join(' ');
+    if (out) return out;
+  }
+
   const cleaned = (rawName || '')
     .trim()
     .replace(/^(M\.|Mr\.?|Mme\.?|Mlle\.?)\s+/i, '');
   if (!cleaned) return 'À définir';
   const parts = cleaned.split(/\s+/).filter(Boolean);
-  if (parts.length === 1) return parts[0];
-  const firstName = parts[0];
-  const lastName = parts.slice(1).join(' ');
-  const initials = firstName
-    .split('-')
-    .filter(Boolean)
-    .map((p) => `${p.charAt(0).toUpperCase()}.`)
-    .join('-');
-  return `${initials} ${lastName}`;
+  if (parts.length === 1) return parts[0].toUpperCase();
+  const { lastName, firstName } = splitPersonName(cleaned);
+  if (!firstName) return lastName.toUpperCase();
+  return `${lastName.toUpperCase()} ${formatFirstInitials(firstName)}`;
 }
 
 /**

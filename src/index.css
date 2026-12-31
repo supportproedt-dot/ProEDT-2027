@@ -127,16 +127,38 @@ html {
     padding-bottom: 6px !important;
     vertical-align: middle !important;
   }
+  .edt-print-table thead th:first-child {
+    width: 62px !important;
+  }
   .edt-print-table tbody tr {
     page-break-inside: avoid !important;
     break-inside: avoid !important;
   }
   .edt-print-table tbody td {
-    height: 48px !important;
+    height: 50px !important;
+    max-height: 50px !important;
     min-height: 0 !important;
   }
-  .edt-print-table .edt-cell-inner {
+  .edt-print-table tbody tr.edt-lunch-row td {
+    height: 24px !important;
+    max-height: 24px !important;
     min-height: 0 !important;
+    padding-top: 1.5px !important;
+    padding-bottom: 1.5px !important;
+  }
+  .edt-print-table .edt-cell-inner {
+    height: 44px !important;
+    max-height: 44px !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+  }
+  .edt-print-table tbody tr.edt-lunch-row .edt-cell-inner {
+    height: 20px !important;
+    max-height: 20px !important;
+  }
+  .edt-print-table .edt-slot-card {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
   .edt-print-table tbody tr.edt-break-line-row,
   .edt-print-table tbody tr.edt-break-line-row td {
@@ -164,6 +186,13 @@ html {
     background-color: #ffffff !important;
     color: #0f172a !important;
     border-color: #475569 !important;
+  }
+  .edt-print-bw .edt-slot-card {
+    background: #ffffff !important;
+    border-color: #334155 !important;
+  }
+  .edt-print-bw .edt-slot-cancelled {
+    background: repeating-linear-gradient(-45deg, #e2e8f0, #e2e8f0 4px, #ffffff 4px, #ffffff 8px) !important;
   }
   .edt-print-bw .edt-break-line-bar[data-kind="lunch"] {
     background-color: #0f172a !important;

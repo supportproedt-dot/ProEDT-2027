@@ -90,6 +90,28 @@ const STATUS_LABELS: Record<SlotStatus, string> = {
 
 const SUBJECT_COLOR_FALLBACK = '#152858';
 
+function isLightHex(hex: string): boolean {
+  const clean = (hex || '').trim().replace(/^#/, '');
+  let r = 21;
+  let g = 40;
+  let b = 88;
+  if (clean.length === 3) {
+    r = parseInt(clean[0] + clean[0], 16) || 0;
+    g = parseInt(clean[1] + clean[1], 16) || 0;
+    b = parseInt(clean[2] + clean[2], 16) || 0;
+  } else if (clean.length >= 6) {
+    r = parseInt(clean.slice(0, 2), 16) || 0;
+    g = parseInt(clean.slice(2, 4), 16) || 0;
+    b = parseInt(clean.slice(4, 6), 16) || 0;
+  }
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62;
+}
+
+function isLunchSlot(ts: { label?: string; start: string; end: string }): boolean {
+  const lbl = (ts.label || '').toLowerCase();
+  return /pause|midi|repas|m[eé]ridienne|d[eé]jeuner|cantine/.test(lbl);
+}
+
 function getSlotKey(day: SchoolDay, start: string) {
   return `${day}__${start}`;
 }
@@ -972,7 +994,12 @@ export function TimetableSection({
     const teacherNameShown = isAnnual
       ? slot.teacherName
       : slot.replacementTeacher || slot.teacherName;
-    const teacherDisplay = useInitials ? formatTeacherInitials(teacherNameShown) : teacherNameShown;
+    const matchedTeacher = teachers.find(
+      (t) => t.name.trim().toLowerCase() === teacherNameShown.trim().toLowerCase()
+    );
+    const teacherDisplay = useInitials
+      ? formatTeacherInitials(teacherNameShown, matchedTeacher)
+      : teacherNameShown;
     const roomDisplay = isAnnual ? slot.roomName : slot.replacementRoom || slot.roomName;
     const isSelected = selectedSlot?.id === slot.id;
     const cornerBadge = isAnnual
@@ -987,10 +1014,35 @@ export function TimetableSection({
     const rowDef = timeSlots.find((t) => t.start === slot.startTime);
     const rowDuration = rowDef ? computeDurationMinutes(rowDef.start, rowDef.end) : 55;
     const showDurationBadge = isResizingThis || Math.abs(actualDuration - rowDuration) >= 10;
-    const extendedHeightPx =
-      !printActive && !compact && actualDuration > rowDuration + 10
-        ? Math.round((actualDuration / Math.max(30, rowDuration)) * 66)
-        : undefined;
+    const isNormalSolid = !isCancelled && !isReplaced && !isRoomChanged;
+    const lightSolid = isNormalSolid && isLightHex(accentHex);
+    const primaryTextCls = isNormalSolid
+      ? lightSolid
+        ? 'text-slate-950'
+        : 'text-white'
+      : isCancelled
+        ? 'text-red-900 dark:text-red-100'
+        : isReplaced
+          ? 'text-amber-950 dark:text-amber-100'
+          : 'text-sky-950 dark:text-sky-100';
+    const secondaryTextCls = isNormalSolid
+      ? lightSolid
+        ? 'text-slate-900/80'
+        : 'text-white/90'
+      : isCancelled
+        ? 'text-red-800/80 dark:text-red-200/80'
+        : isReplaced
+          ? 'text-amber-900/80 dark:text-amber-200/80'
+          : 'text-sky-900/80 dark:text-sky-200/80';
+    const tertiaryTextCls = isNormalSolid
+      ? lightSolid
+        ? 'text-slate-900/75'
+        : 'text-white/80'
+      : isCancelled
+        ? 'text-red-800/75 dark:text-red-200/75'
+        : isReplaced
+          ? 'text-amber-900/75 dark:text-amber-200/75'
+          : 'text-sky-900/75 dark:text-sky-200/75';
 
     return (
       <div
@@ -1022,22 +1074,28 @@ export function TimetableSection({
             weekType: slot.weekType || 'AB',
           });
         }}
-        style={{
-          ...(isCancelled ? {} : { borderLeftColor: accentHex, borderLeftWidth: '4px' }),
-          ...(extendedHeightPx ? { minHeight: `${extendedHeightPx}px`, zIndex: 15 } : {}),
-        }}
-        className={`group relative h-full w-full text-left rounded-md border transition-all cursor-pointer select-none ${
-          compact ? 'p-1 pb-4 text-[10px]' : 'p-1.5 pb-3 text-[11px]'
-        } ${
+        style={
+          isNormalSolid
+            ? { backgroundColor: accentHex, borderColor: accentHex }
+            : isCancelled
+              ? {
+                  backgroundImage:
+                    'repeating-linear-gradient(-45deg, rgba(239,68,68,0.14), rgba(239,68,68,0.14) 5px, rgba(254,242,242,0.96) 5px, rgba(254,242,242,0.96) 10px)',
+                }
+              : undefined
+        }
+        className={`edt-slot-card group relative h-full min-h-0 flex-1 w-full text-left rounded-md border transition-all cursor-pointer select-none ${
+          isResizingThis ? 'overflow-visible z-30' : 'overflow-hidden'
+        } ${compact ? 'px-1 py-0.5 text-[10px]' : 'px-1.5 py-1 text-[11px]'} ${
           isCancelled
-            ? 'bg-red-50 dark:bg-red-950/35 border-red-300 dark:border-red-800 border-l-4 border-l-red-500'
+            ? 'edt-slot-cancelled bg-red-50 dark:bg-red-950/45 border-red-400 dark:border-red-700 border-dashed'
             : isReplaced
-              ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800'
+              ? 'bg-amber-100 dark:bg-amber-950/55 border-amber-500 dark:border-amber-600'
               : isRoomChanged
-                ? 'bg-sky-50 dark:bg-sky-950/30 border-sky-300 dark:border-sky-800'
-                : 'bg-slate-50/90 dark:bg-[#0F161E] border-slate-200 dark:border-slate-700 hover:bg-white dark:hover:bg-slate-800/80'
-        } ${isSelected ? 'ring-2 ring-[var(--accent)]' : ''} ${
-          isResizingThis ? 'ring-2 ring-[var(--accent)] shadow-lg z-30' : ''
+                ? 'bg-sky-100 dark:bg-sky-950/55 border-sky-500 dark:border-sky-600'
+                : 'shadow-2xs hover:brightness-95'
+        } ${isSelected ? 'ring-2 ring-offset-1 ring-[var(--accent)]' : ''} ${
+          isResizingThis ? 'ring-2 ring-[var(--accent)] shadow-lg' : ''
         }`}
       >
         {/* Quick inline frequency switcher (hover / selected, hidden in print) */}
@@ -1045,7 +1103,7 @@ export function TimetableSection({
           <div
             onClick={(e) => e.stopPropagation()}
             onDoubleClick={(e) => e.stopPropagation()}
-            className="no-print opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity absolute -top-2.5 right-1 z-20 inline-flex rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0F161E] shadow-xs overflow-hidden text-[8.5px] font-mono font-bold"
+            className="no-print opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity absolute top-0.5 right-0.5 z-20 inline-flex rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0F161E] shadow-xs overflow-hidden text-[8px] font-mono font-bold"
             translate="no"
           >
             {(['AB', 'A', 'B'] as WeekType[]).map((wt) => (
@@ -1068,51 +1126,57 @@ export function TimetableSection({
 
         <div className="flex items-start justify-between gap-1 leading-tight">
           <span
-            className={`font-bold truncate ${
-              isCancelled
-                ? 'line-through text-red-900 dark:text-red-200'
-                : 'text-slate-900 dark:text-slate-100'
+            className={`font-bold truncate ${primaryTextCls} ${
+              isCancelled ? 'line-through' : ''
             }`}
           >
             {slot.subject}
           </span>
           {showDurationBadge && (
-            <span className="shrink-0 font-mono text-[8.5px] font-bold px-1 rounded bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+            <span
+              className={`shrink-0 font-mono text-[8.5px] font-bold px-1 rounded ${
+                isNormalSolid
+                  ? lightSolid
+                    ? 'bg-black/10 text-slate-950'
+                    : 'bg-black/25 text-white'
+                  : 'bg-slate-200/90 dark:bg-slate-700 text-slate-800 dark:text-slate-100'
+              }`}
+            >
               {formatDurationCompact(actualDuration)}
             </span>
           )}
         </div>
-        <div className="text-slate-600 dark:text-slate-300 truncate leading-tight mt-0.5">
-          {filterMode !== 'class' && <span className="font-medium">{slot.className}</span>}
+        <div className={`${secondaryTextCls} truncate leading-tight mt-0.5`}>
+          {filterMode !== 'class' && <span className="font-semibold">{slot.className}</span>}
           {filterMode !== 'class' && displayRooms && ' · '}
           {displayRooms && <span className="font-mono">{roomDisplay}</span>}
         </div>
-        <div className="text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5 pr-4">
+        <div className={`${tertiaryTextCls} truncate leading-tight mt-0.5 pr-5`}>
           {teacherDisplay}
         </div>
         {!isAnnual && slot.isExceptional && (
-          <div className="mt-0.5 text-[9.5px] font-bold text-[var(--accent-text)] truncate">
+          <div className={`mt-0.5 text-[9px] font-bold truncate ${primaryTextCls}`}>
             Exceptionnel{slot.exceptionDate ? ` · ${slot.exceptionDate}` : ''}
           </div>
         )}
         {isCancelled && (
-          <div className="mt-0.5 text-[9.5px] font-bold text-red-700 dark:text-red-300 truncate">
-            {cancelledWholeYear ? 'Annulé' : `Annulé le ${refDateIso}`}
+          <div className="mt-0.5 text-[9px] font-extrabold uppercase tracking-wide text-red-700 dark:text-red-300 truncate">
+            {cancelledWholeYear ? 'Annulé' : `Annulé · ${refDateIso}`}
           </div>
         )}
         {!isAnnual && !isCancelled && slot.cancelledDates && slot.cancelledDates.length > 0 && (
-          <div className="mt-0.5 text-[9.5px] font-medium text-amber-700 dark:text-amber-300 truncate">
+          <div className={`mt-0.5 text-[9px] font-semibold truncate ${primaryTextCls}`}>
             {slot.cancelledDates.length} date{slot.cancelledDates.length > 1 ? 's' : ''} annulée
             {slot.cancelledDates.length > 1 ? 's' : ''}
           </div>
         )}
         {isReplaced && (
-          <div className="mt-0.5 text-[9.5px] font-semibold text-amber-700 dark:text-amber-300 truncate">
+          <div className="mt-0.5 text-[9px] font-bold uppercase text-amber-800 dark:text-amber-200 truncate">
             Remplacé
           </div>
         )}
         {isRoomChanged && (
-          <div className="mt-0.5 text-[9.5px] font-semibold text-sky-700 dark:text-sky-300 truncate">
+          <div className="mt-0.5 text-[9px] font-bold uppercase text-sky-800 dark:text-sky-200 truncate">
             Chgt. salle
           </div>
         )}
@@ -1126,10 +1190,14 @@ export function TimetableSection({
         {cornerBadge && (
           <span
             translate="no"
-            className={`notranslate absolute bottom-0.5 right-1 font-mono text-[9px] font-extrabold leading-none px-1 py-0.5 rounded ${
-              cornerBadge === 'A'
-                ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900'
-                : 'bg-[var(--accent)] text-white'
+            className={`notranslate absolute bottom-0.5 right-0.5 font-mono text-[8.5px] font-extrabold leading-none px-1 py-0.5 rounded shadow-2xs ${
+              isNormalSolid
+                ? lightSolid
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-white text-slate-900'
+                : cornerBadge === 'A'
+                  ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900'
+                  : 'bg-[var(--accent)] text-white'
             }`}
           >
             {cornerBadge}
@@ -1154,7 +1222,11 @@ export function TimetableSection({
             onClick={(e) => e.stopPropagation()}
             className="no-print absolute left-1 right-6 bottom-0 h-2 cursor-ns-resize flex items-end justify-center pb-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
           >
-            <span className="w-7 h-1 rounded-full bg-slate-400/80 dark:bg-slate-500/80" />
+            <span
+              className={`w-7 h-1 rounded-full ${
+                isNormalSolid && !lightSolid ? 'bg-white/75' : 'bg-slate-500/80'
+              }`}
+            />
           </div>
         )}
       </div>
@@ -1592,7 +1664,7 @@ export function TimetableSection({
         <table className="edt-print-table w-full min-w-[780px] table-fixed border-separate border-spacing-0 border-t border-l border-slate-300 dark:border-slate-600 text-xs">
           <thead>
             <tr>
-              <th className="w-20 p-2 border-r border-b border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800/80 text-center font-semibold text-slate-600 dark:text-slate-300">
+              <th className="w-[84px] p-2 border-r border-b border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800/80 text-center font-semibold text-slate-600 dark:text-slate-300">
                 Horaire
               </th>
               {activeDays.map((day) => (
@@ -1743,14 +1815,41 @@ export function TimetableSection({
                 </>
               );
 
+              const lunchRow = isLunchSlot(ts);
+              const cellHeightCls = lunchRow ? 'h-[38px] max-h-[38px]' : 'h-[72px] max-h-[72px]';
+              const innerHeightCls = lunchRow ? 'h-[30px]' : 'h-[64px]';
+
               return (
-                <tr key={ts.id}>
-                  <td className="relative px-1.5 py-2 border-r border-b border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900/50 text-center align-middle font-mono tabular-nums text-[10.5px] leading-tight text-slate-600 dark:text-slate-400">
+                <tr key={ts.id} className={lunchRow ? 'edt-lunch-row' : 'edt-course-row'}>
+                  <td
+                    className={`relative border-r border-b border-slate-300 dark:border-slate-600 text-center align-middle font-mono tabular-nums leading-tight text-slate-600 dark:text-slate-400 ${
+                      lunchRow
+                        ? 'h-[38px] px-1 py-0.5 bg-slate-100/80 dark:bg-slate-800/50 text-[9px]'
+                        : 'h-[72px] px-1.5 py-1 bg-slate-50 dark:bg-slate-900/50 text-[10.5px]'
+                    }`}
+                  >
                     {renderBreakBars(true)}
-                    <div className="font-bold text-slate-800 dark:text-slate-200">{ts.start}</div>
-                    <div>{ts.end}</div>
-                    {ts.label && (
-                      <div className="text-[8px] leading-tight text-slate-400 mt-0.5">{ts.label}</div>
+                    {lunchRow ? (
+                      <>
+                        <div className="font-bold text-slate-700 dark:text-slate-300 leading-none">
+                          {ts.start}–{ts.end}
+                        </div>
+                        {ts.label && (
+                          <div className="text-[7.5px] leading-tight text-slate-400 mt-0.5 truncate">
+                            {ts.label}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div className="font-bold text-slate-800 dark:text-slate-200">{ts.start}</div>
+                        <div>{ts.end}</div>
+                        {ts.label && (
+                          <div className="text-[8px] leading-tight text-slate-400 mt-0.5 truncate">
+                            {ts.label}
+                          </div>
+                        )}
+                      </>
                     )}
                   </td>
 
@@ -1763,7 +1862,7 @@ export function TimetableSection({
                       return (
                         <td
                           key={day}
-                          className="relative edt-wed-free h-[74px] p-1 border-r border-b border-slate-300 dark:border-slate-600 bg-slate-200/75 dark:bg-slate-800/60 text-center align-middle select-none"
+                          className={`relative edt-wed-free ${cellHeightCls} p-1 border-r border-b border-slate-300 dark:border-slate-600 bg-slate-200/75 dark:bg-slate-800/60 text-center align-middle select-none`}
                           onDoubleClick={() => canEditEdt && openCreateModal(day, ts.start, ts.end)}
                         >
                           {renderBreakBars(false)}
@@ -1818,22 +1917,26 @@ export function TimetableSection({
                               weekType: activeWeekFilter === 'AB' ? 'AB' : activeWeekFilter,
                             });
                           }}
-                          className={`relative overflow-visible h-[74px] p-1 border-r border-b border-slate-300 dark:border-slate-600 align-top transition-colors ${
+                          className={`relative overflow-visible ${cellHeightCls} p-1 border-r border-b border-slate-300 dark:border-slate-600 align-top transition-colors ${
                             wedFree
                               ? 'bg-slate-200/50 dark:bg-slate-800/40'
-                              : 'bg-white dark:bg-[#131B24]'
+                              : lunchRow
+                                ? 'bg-slate-50/75 dark:bg-slate-900/35'
+                                : 'bg-white dark:bg-[#131B24]'
                           } ${isEmptySelected ? 'ring-2 ring-inset ring-[var(--accent)]/50' : ''}`}
                         >
                           {renderBreakBars(false)}
                           {slots.length === 0 ? (
-                            <div className="edt-cell-inner h-full w-full min-h-[60px] flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity no-print">
+                            <div
+                              className={`edt-cell-inner ${innerHeightCls} w-full overflow-hidden flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity no-print`}
+                            >
                               {canEditEdt && (
                                 <span className="text-[10px] text-slate-400">+ double-clic</span>
                               )}
                             </div>
                           ) : abSplit ? (
-                            <div className="edt-cell-inner grid grid-cols-2 gap-1 h-full min-h-[62px]">
-                              <div className="flex flex-col gap-1 h-full min-w-0">
+                            <div className={`edt-cell-inner grid grid-cols-2 gap-1 ${innerHeightCls} w-full overflow-hidden`}>
+                              <div className="flex flex-col gap-1 h-full min-h-0 min-w-0">
                                 {slots
                                   .filter((s) => !s.weekType || s.weekType === 'AB' || s.weekType === 'A')
                                   .map((s) => renderSlotCard(s, true, 'A'))}
@@ -1848,7 +1951,7 @@ export function TimetableSection({
                                   </div>
                                 )}
                               </div>
-                              <div className="flex flex-col gap-1 h-full min-w-0">
+                              <div className="flex flex-col gap-1 h-full min-h-0 min-w-0">
                                 {slots
                                   .filter((s) => !s.weekType || s.weekType === 'AB' || s.weekType === 'B')
                                   .map((s) => renderSlotCard(s, true, 'B'))}
@@ -1865,7 +1968,7 @@ export function TimetableSection({
                               </div>
                             </div>
                           ) : (
-                            <div className="edt-cell-inner flex flex-col gap-1 h-full min-h-[62px]">
+                            <div className={`edt-cell-inner flex flex-col gap-1 ${innerHeightCls} w-full overflow-hidden`}>
                               {slots.map((s) => renderSlotCard(s, slots.length > 1))}
                             </div>
                           )}
@@ -2101,7 +2204,13 @@ export function TimetableSection({
                 <dt className="text-slate-400">Professeur</dt>
                 <dd className="font-semibold text-slate-900 dark:text-slate-100">
                   {infoSlot.replacementTeacher || infoSlot.teacherName} (
-                  {formatTeacherInitials(infoSlot.replacementTeacher || infoSlot.teacherName)})
+                  {(() => {
+                    const shown = infoSlot.replacementTeacher || infoSlot.teacherName;
+                    const match = teachers.find(
+                      (t) => t.name.trim().toLowerCase() === shown.trim().toLowerCase()
+                    );
+                    return formatTeacherInitials(shown, match);
+                  })()})
                 </dd>
               </div>
               <div>
