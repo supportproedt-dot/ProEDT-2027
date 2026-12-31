@@ -609,6 +609,114 @@ export function isRoomBusyAtSlot(
   return null;
 }
 
+export function isTeacherBusyAtSlot(
+  teacherName: string,
+  day: SchoolDay,
+  startTime: string,
+  endTime: string,
+  weekType: 'AB' | 'A' | 'B',
+  schedule: ScheduleSlot[],
+  excludeSlotId?: string,
+  exceptionDate?: string
+): ScheduleSlot | null {
+  const target = teacherName.trim().toLowerCase();
+  if (!target || target === 'à définir') return null;
+  for (const s of schedule) {
+    if (excludeSlotId && s.id === excludeSlotId) continue;
+    if (s.day !== day) continue;
+    if (s.status === 'cancelled' && (!s.cancelledDates || s.cancelledDates.length === 0)) continue;
+    if (exceptionDate && s.cancelledDates && s.cancelledDates.includes(exceptionDate)) continue;
+    if (s.isExceptional && exceptionDate && s.exceptionDate && s.exceptionDate !== exceptionDate) {
+      continue;
+    }
+    if (!weekTypesConflict(weekType, s.weekType || 'AB')) continue;
+    const usedTeacher = (s.replacementTeacher || s.teacherName || '').trim().toLowerCase();
+    if (usedTeacher !== target) continue;
+    if (timesOverlap(startTime, endTime, s.startTime, s.endTime)) {
+      return s;
+    }
+  }
+  return null;
+}
+
+export interface TeacherSuggestion {
+  teacher: RosterItem;
+  matchesSubject: boolean;
+  busySlot: ScheduleSlot | null;
+}
+
+function teacherTeachesSubject(
+  teacher: RosterItem,
+  targetSubject: string,
+  schedule: ScheduleSlot[]
+): boolean {
+  const target = targetSubject.trim().toLowerCase();
+  if (!target) return false;
+  const checkTokenList = (raw?: string): boolean => {
+    if (!raw) return false;
+    const parts = raw
+      .split(/[,;/|]+/)
+      .map((p) => p.trim().toLowerCase())
+      .filter(Boolean);
+    return parts.some((p) => p === target || (p.length >= 4 && (p.includes(target) || target.includes(p))));
+  };
+  if (checkTokenList(teacher.subject)) return true;
+  if (!teacher.subject?.trim() && checkTokenList(teacher.detail)) return true;
+  const tName = teacher.name.trim().toLowerCase();
+  return schedule.some(
+    (s) =>
+      s.teacherName.trim().toLowerCase() === tName &&
+      s.subject.trim().toLowerCase() === target
+  );
+}
+
+export function getSuggestedTeachersForSlot(opts: {
+  subjectName: string;
+  day: SchoolDay;
+  startTime: string;
+  endTime: string;
+  weekType?: 'AB' | 'A' | 'B';
+  roster: RosterItem[];
+  schedule: ScheduleSlot[];
+  excludeSlotId?: string;
+  exceptionDate?: string;
+}): TeacherSuggestion[] {
+  const {
+    subjectName,
+    day,
+    startTime,
+    endTime,
+    weekType = 'AB',
+    roster,
+    schedule,
+    excludeSlotId,
+    exceptionDate,
+  } = opts;
+  const teachers = roster
+    .filter((r) => r.kind === 'teacher')
+    .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+  return teachers
+    .map((teacher) => ({
+      teacher,
+      matchesSubject: teacherTeachesSubject(teacher, subjectName, schedule),
+      busySlot: isTeacherBusyAtSlot(
+        teacher.name,
+        day,
+        startTime,
+        endTime,
+        weekType,
+        schedule,
+        excludeSlotId,
+        exceptionDate
+      ),
+    }))
+    .sort((a, b) => {
+      if (a.matchesSubject !== b.matchesSubject) return a.matchesSubject ? -1 : 1;
+      if (Boolean(a.busySlot) !== Boolean(b.busySlot)) return a.busySlot ? 1 : -1;
+      return a.teacher.name.localeCompare(b.teacher.name, 'fr');
+    });
+}
+
 export interface AutoRoomResult {
   room: string;
   source: 'subject' | 'teacher' | 'history' | 'fallback' | 'default';

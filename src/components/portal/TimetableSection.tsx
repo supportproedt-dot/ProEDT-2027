@@ -40,8 +40,10 @@ import {
   getSchoolDayFromIsoDate,
   getSchoolWeekNumber,
   getSchoolWeekParity,
+  getSuggestedTeachersForSlot,
   getTodayIso,
   isSlotCancelledOnDate,
+  isTeacherBusyAtSlot,
   isWednesdayAfternoon,
   minutesToTime,
   shiftIsoDate,
@@ -590,6 +592,53 @@ export function TimetableSection({
     return res.room;
   };
 
+  const slotTeacherSuggestions = useMemo(() => {
+    if (!slotModal || !slotModal.subject?.trim()) return [];
+    return getSuggestedTeachersForSlot({
+      subjectName: slotModal.subject.trim(),
+      day: (slotModal.day as SchoolDay) || 'Lundi',
+      startTime: slotModal.startTime || '08:00',
+      endTime: slotModal.endTime || '08:55',
+      weekType: (slotModal.weekType as WeekType) || 'AB',
+      roster,
+      schedule,
+      excludeSlotId: slotModal.id,
+      exceptionDate: slotModal.isExceptional ? slotModal.exceptionDate : undefined,
+    });
+  }, [slotModal, roster, schedule]);
+
+  const selectedTeacherBusy = useMemo(() => {
+    if (!slotModal || !slotModal.teacherName?.trim()) return null;
+    return isTeacherBusyAtSlot(
+      slotModal.teacherName.trim(),
+      (slotModal.day as SchoolDay) || 'Lundi',
+      slotModal.startTime || '08:00',
+      slotModal.endTime || '08:55',
+      (slotModal.weekType as WeekType) || 'AB',
+      schedule,
+      slotModal.id,
+      slotModal.isExceptional ? slotModal.exceptionDate : undefined
+    );
+  }, [slotModal, schedule]);
+
+  const pickAvailableTeacherForSubject = (draft: Partial<ScheduleSlot>): string | null => {
+    const subj = (draft.subject || '').trim();
+    if (!subj) return null;
+    const list = getSuggestedTeachersForSlot({
+      subjectName: subj,
+      day: (draft.day as SchoolDay) || 'Lundi',
+      startTime: draft.startTime || '08:00',
+      endTime: draft.endTime || '08:55',
+      weekType: (draft.weekType as WeekType) || 'AB',
+      roster,
+      schedule,
+      excludeSlotId: draft.id,
+      exceptionDate: draft.isExceptional ? draft.exceptionDate : undefined,
+    });
+    const best = list.find((item) => item.matchesSubject && !item.busySlot);
+    return best ? best.teacher.name : null;
+  };
+
   const openCreateModal = (
     day: SchoolDay,
     startTime: string,
@@ -597,6 +646,17 @@ export function TimetableSection({
     wt: WeekType = 'AB'
   ) => {
     if (!canEditEdt) return;
+    const defaultSubject = subjects[0]?.name || 'Mathématiques';
+    const suggestedForDefault =
+      !canEditOwnOnly && filterMode !== 'teacher' && filterMode !== 'staff'
+        ? pickAvailableTeacherForSubject({
+            subject: defaultSubject,
+            day,
+            startTime,
+            endTime,
+            weekType: wt,
+          })
+        : null;
     const defaultTeacher =
       filterMode === 'teacher' && filterValue
         ? filterValue
@@ -604,8 +664,7 @@ export function TimetableSection({
           ? selectedStaff?.name || filterValue
           : canEditOwnOnly && currentTeacherName
             ? currentTeacherName
-            : teachers[0]?.name || 'À définir';
-    const defaultSubject = subjects[0]?.name || 'Mathématiques';
+            : suggestedForDefault || teachers[0]?.name || 'À définir';
     const initialDraft: Partial<ScheduleSlot> = {
       day,
       startTime,
@@ -2363,11 +2422,43 @@ export function TimetableSection({
                   value={slotModal.subject || ''}
                   onChange={(subj) => {
                     const c = subjectColorMap.get(subj.toLowerCase());
-                    const next = {
+                    const baseNext = {
                       ...slotModal,
                       subject: subj,
                       color: c || slotModal.color || '',
                     };
+                    let nextTeacher = baseNext.teacherName;
+                    if (
+                      !slotIsEdit &&
+                      !canEditOwnOnly &&
+                      filterMode !== 'teacher' &&
+                      filterMode !== 'staff'
+                    ) {
+                      const candList = getSuggestedTeachersForSlot({
+                        subjectName: subj,
+                        day: (baseNext.day as SchoolDay) || 'Lundi',
+                        startTime: baseNext.startTime || '08:00',
+                        endTime: baseNext.endTime || '08:55',
+                        weekType: (baseNext.weekType as WeekType) || 'AB',
+                        roster,
+                        schedule,
+                        excludeSlotId: baseNext.id,
+                        exceptionDate: baseNext.isExceptional ? baseNext.exceptionDate : undefined,
+                      });
+                      const currentOk = candList.some(
+                        (item) =>
+                          item.matchesSubject &&
+                          !item.busySlot &&
+                          item.teacher.name.toLowerCase() === (baseNext.teacherName || '').trim().toLowerCase()
+                      );
+                      if (!currentOk) {
+                        const firstFree = candList.find((item) => item.matchesSubject && !item.busySlot);
+                        if (firstFree) {
+                          nextTeacher = firstFree.teacher.name;
+                        }
+                      }
+                    }
+                    const next = { ...baseNext, teacherName: nextTeacher };
                     const picked = applySmartRoom(next);
                     setSlotModal({ ...next, roomName: picked });
                   }}
@@ -2390,7 +2481,24 @@ export function TimetableSection({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-medium mb-1">Professeur</label>
+                <label className="flex items-center justify-between text-[11px] font-medium mb-1">
+                  <span>Professeur</span>
+                  {slotModal.subject?.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const autoTeacher = pickAvailableTeacherForSubject(slotModal);
+                        if (!autoTeacher) return;
+                        const next = { ...slotModal, teacherName: autoTeacher };
+                        const picked = applySmartRoom(next);
+                        setSlotModal({ ...next, roomName: picked });
+                      }}
+                      className="text-[var(--accent-text)] hover:underline cursor-pointer"
+                    >
+                      Auto
+                    </button>
+                  )}
+                </label>
                 <ManagedSelect
                   listKey="teachers"
                   value={slotModal.teacherName || ''}
@@ -2402,6 +2510,77 @@ export function TimetableSection({
                   emptyLabel="— Sélectionner un professeur —"
                   className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
                 />
+                {selectedTeacherBusy && (
+                  <p className="mt-1 text-[10.5px] leading-snug text-amber-700 dark:text-amber-300 font-medium">
+                    Occupé(e) sur ce créneau : {selectedTeacherBusy.className} ·{' '}
+                    {selectedTeacherBusy.subject} ({selectedTeacherBusy.startTime}–
+                    {selectedTeacherBusy.endTime})
+                  </p>
+                )}
+                {slotModal.subject?.trim() && (() => {
+                  const matching = slotTeacherSuggestions.filter((item) => item.matchesSubject);
+                  const freeMatching = matching.filter((item) => !item.busySlot);
+                  const busyMatching = matching.filter((item) => Boolean(item.busySlot));
+                  if (matching.length === 0) return null;
+                  return (
+                    <div className="mt-1.5 space-y-1">
+                      <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                        {freeMatching.length > 0
+                          ? `Profs de « ${slotModal.subject.trim()} » disponibles :`
+                          : `Aucun prof de « ${slotModal.subject.trim()} » libre sur ce créneau (${busyMatching.length} occupé${busyMatching.length > 1 ? 's' : ''})`}
+                      </p>
+                      <div className="flex flex-wrap gap-1">
+                        {freeMatching.map(({ teacher }) => {
+                          const isSelected =
+                            (slotModal.teacherName || '').trim().toLowerCase() ===
+                            teacher.name.trim().toLowerCase();
+                          return (
+                            <button
+                              key={teacher.id}
+                              type="button"
+                              onClick={() => {
+                                const next = { ...slotModal, teacherName: teacher.name };
+                                const picked = applySmartRoom(next);
+                                setSlotModal({ ...next, roomName: picked });
+                              }}
+                              title={
+                                teacher.defaultRoom
+                                  ? `Libre · Salle habituelle : ${teacher.defaultRoom}`
+                                  : 'Disponible sur ce créneau'
+                              }
+                              className={`px-2 py-0.5 rounded-md border text-[10.5px] font-medium cursor-pointer transition-colors ${
+                                isSelected
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/40'
+                              }`}
+                            >
+                              {teacher.name}
+                            </button>
+                          );
+                        })}
+                        {busyMatching.map(({ teacher, busySlot }) => (
+                          <button
+                            key={teacher.id}
+                            type="button"
+                            onClick={() => {
+                              const next = { ...slotModal, teacherName: teacher.name };
+                              const picked = applySmartRoom(next);
+                              setSlotModal({ ...next, roomName: picked });
+                            }}
+                            title={
+                              busySlot
+                                ? `Occupé : ${busySlot.className} · ${busySlot.subject} (${busySlot.startTime}–${busySlot.endTime})`
+                                : 'Occupé sur ce créneau'
+                            }
+                            className="px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 text-[10.5px] line-through cursor-pointer"
+                          >
+                            {teacher.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
               <div>
                 <label className="flex items-center justify-between text-[11px] font-medium mb-1">
