@@ -49,6 +49,7 @@ import {
 import {
   buildDefaultNotes,
 } from '../data/seedData';
+import { buildAutoAccountFields, isHumanRosterKind } from '../lib/accountUtils';
 import {
   fetchEstablishmentBundle,
   fetchEstablishmentById,
@@ -463,25 +464,58 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
   };
 
   // Portal CRUD handlers
+  const rosterRef = useRef<RosterItem[]>(roster);
+  useEffect(() => {
+    rosterRef.current = roster;
+  }, [roster]);
+
   const handleSaveRoster = async (
     item: Omit<RosterItem, 'id' | 'estId' | 'ownerId'> & { id?: string },
     isUpdate: boolean
   ) => {
     if (!est || !user) return;
     try {
+      let enriched = item;
+      let autoLoginCreated: string | null = null;
+      if (!isUpdate && isHumanRosterKind(item.kind) && !item.accountLogin) {
+        const auto = buildAutoAccountFields(
+          item.name,
+          item.kind,
+          item.detail,
+          rosterRef.current
+        );
+        enriched = { ...item, ...auto };
+        autoLoginCreated = auto.accountLogin;
+        // Reserve immediately so bulk imports in a tight loop never collide on login
+        rosterRef.current = [
+          ...rosterRef.current,
+          { ...enriched, id: `tmp-${Date.now()}-${Math.random()}`, estId: est.id, ownerId: user.uid },
+        ];
+      }
       const saved = await saveRosterItem(
         est.id,
         {
-          ...item,
+          ...enriched,
           estId: est.id,
           ownerId: user.uid,
         },
         isUpdate
       );
-      setRoster((prev) =>
-        isUpdate ? prev.map((r) => (r.id === saved.id ? saved : r)) : [...prev, saved]
+      setRoster((prev) => {
+        const next = isUpdate
+          ? prev.map((r) => (r.id === saved.id ? saved : r))
+          : [...prev, saved];
+        rosterRef.current = next;
+        return next;
+      });
+      pushToast(
+        isUpdate
+          ? `${saved.name} mis à jour.`
+          : autoLoginCreated
+            ? `${saved.name} ajouté · Compte ProEDT créé : ${autoLoginCreated}`
+            : `${saved.name} ajouté.`,
+        'success'
       );
-      pushToast(isUpdate ? `${saved.name} mis à jour.` : `${saved.name} ajouté.`, 'success');
     } catch {
       pushToast('Impossible d’enregistrer cet élément.', 'error');
     }
@@ -1617,11 +1651,13 @@ export function EstablishmentPortalPage({ slug }: { slug: string }) {
               roster={roster}
               rooms={rooms}
               activeRole={activeRole}
+              currentTeacherName={currentTeacherName}
               canEditAdmin={perms.canEditAdmin}
               darkMode={darkMode}
               onToggleDarkMode={toggleDarkMode}
               onSaveEstablishmentPatch={handleSaveEstablishmentPatch}
               onSaveSettings={handleSaveEstSettings}
+              onSaveRoster={handleSaveRoster}
               onExportJson={handleExportJson}
             />
           )}

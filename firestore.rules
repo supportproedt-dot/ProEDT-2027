@@ -157,7 +157,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'estId', 'kind', 'name', 'code', 'className', 'detail',
           'email', 'capacity', 'average', 'birthDate', 'defaultRoom',
-          'studentBookable', 'subjectColor', 'ownerId', 'createdAt', 'updatedAt'
+          'studentBookable', 'subjectColor',
+          'accountLogin', 'accountPassword', 'accountSpace', 'accountActive', 'accountPasswordUpdatedAt',
+          'ownerId', 'createdAt', 'updatedAt'
         ])
         && data.estId == estId
         && data.kind in ['class', 'group', 'subject', 'room', 'teacher', 'staff', 'student', 'material']
@@ -172,6 +174,11 @@ service cloud.firestore {
         && isValidOptionalString(data, 'defaultRoom', 60)
         && isValidOptionalBool(data, 'studentBookable')
         && isValidOptionalString(data, 'subjectColor', 20)
+        && isValidOptionalString(data, 'accountLogin', 60)
+        && isValidOptionalString(data, 'accountPassword', 120)
+        && (!( 'accountSpace' in data ) || data.accountSpace in ['admin', 'prof', 'vs', 'personnel', 'eleve', 'parent'])
+        && isValidOptionalBool(data, 'accountActive')
+        && isValidOptionalString(data, 'accountPasswordUpdatedAt', 30)
         && isValidId(data.ownerId)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -536,7 +543,9 @@ service cloud.firestore {
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'kind', 'name', 'code', 'className', 'detail',
                 'email', 'capacity', 'average', 'birthDate', 'defaultRoom',
-                'studentBookable', 'subjectColor', 'updatedAt'
+                'studentBookable', 'subjectColor',
+                'accountLogin', 'accountPassword', 'accountSpace', 'accountActive', 'accountPasswordUpdatedAt',
+                'updatedAt'
               ])
             )
           );

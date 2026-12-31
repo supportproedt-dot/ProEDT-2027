@@ -3,15 +3,18 @@ import {
   Clock,
   Download,
   FolderOpen,
+  KeyRound,
   ListChecks,
   Palette,
   Plus,
+  RotateCcw,
   Save,
   Shield,
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import type {
+  BreakLineDef,
   CustomListKey,
   Establishment,
   EstablishmentSettings,
@@ -22,6 +25,7 @@ import type {
 import { USER_ROLE_LABELS } from '../../types/proedt';
 import {
   CUSTOM_LIST_META,
+  DEFAULT_BREAK_LINES,
   DEFAULT_CUSTOM_LISTS,
   formatSchoolWeekCode,
   getDefaultSchoolYearStart,
@@ -32,6 +36,7 @@ import {
 } from '../../lib/portalUtils';
 import { ListEditorInline } from './ManagedSelect';
 import { ImportExportBar } from './ImportExportBar';
+import { AccountsPanel } from './AccountsPanel';
 import { exportCsv, exportPdfTable } from '../../lib/importExport';
 
 const ACCENT_PRESETS = ['#152858', '#0F4C5C', '#1D4E3E', '#5B2A4A', '#334155'];
@@ -53,11 +58,13 @@ export function SettingsSection({
   roster = [],
   rooms,
   activeRole,
+  currentTeacherName,
   canEditAdmin,
   darkMode,
   onToggleDarkMode,
   onSaveEstablishmentPatch,
   onSaveSettings,
+  onSaveRoster,
   onExportJson,
 }: {
   est: Establishment;
@@ -65,6 +72,7 @@ export function SettingsSection({
   roster?: RosterItem[];
   rooms: RosterItem[];
   activeRole: UserSpaceRole;
+  currentTeacherName?: string;
   canEditAdmin: boolean;
   darkMode: boolean;
   onToggleDarkMode: () => void;
@@ -74,10 +82,14 @@ export function SettingsSection({
     >
   ) => Promise<void>;
   onSaveSettings: (next: EstablishmentSettings) => Promise<void>;
+  onSaveRoster?: (
+    item: Omit<RosterItem, 'id' | 'estId' | 'ownerId'> & { id?: string },
+    isUpdate: boolean
+  ) => Promise<void>;
   onExportJson: () => void;
 }) {
   const isAdmin = canEditAdmin && activeRole === 'admin';
-  const [section, setSection] = useState<'identite' | 'horaires' | 'listes' | 'droits' | 'modules'>('identite');
+  const [section, setSection] = useState<'identite' | 'horaires' | 'listes' | 'comptes' | 'droits' | 'modules'>('identite');
   const [activeListKey, setActiveListKey] = useState<CustomListKey>('classes');
 
   // Admin: Establishment meta
@@ -239,10 +251,60 @@ export function SettingsSection({
     });
   };
 
-  // Non-admin view: strictly basic preferences authorized for this space
+  const activeBreakLines: BreakLineDef[] = Array.isArray(draft.breakLines)
+    ? draft.breakLines
+    : DEFAULT_BREAK_LINES;
+
+  const updateBreakLine = (idx: number, patch: Partial<BreakLineDef>) => {
+    setDraft((prev) => {
+      const current = Array.isArray(prev.breakLines) ? prev.breakLines : DEFAULT_BREAK_LINES;
+      return {
+        ...prev,
+        breakLines: current.map((bl, i) => (i === idx ? { ...bl, ...patch } : bl)),
+      };
+    });
+  };
+
+  const addBreakLine = () => {
+    setDraft((prev) => {
+      const current = Array.isArray(prev.breakLines) ? prev.breakLines : DEFAULT_BREAK_LINES;
+      return {
+        ...prev,
+        breakLines: [
+          ...current,
+          {
+            id: `bl-${Date.now()}`,
+            kind: 'recess',
+            time: '10:30',
+            label: 'Récréation',
+            enabled: true,
+          },
+        ],
+      };
+    });
+  };
+
+  const removeBreakLine = (idx: number) => {
+    setDraft((prev) => {
+      const current = Array.isArray(prev.breakLines) ? prev.breakLines : DEFAULT_BREAK_LINES;
+      return {
+        ...prev,
+        breakLines: current.filter((_, i) => i !== idx),
+      };
+    });
+  };
+
+  const resetBreakLines = () => {
+    setDraft((prev) => ({
+      ...prev,
+      breakLines: DEFAULT_BREAK_LINES.map((b) => ({ ...b })),
+    }));
+  };
+
+  // Non-admin view: strictly basic preferences authorized for this space + scoped account panel
   if (!isAdmin) {
     return (
-      <div className="space-y-5 max-w-xl">
+      <div className="space-y-5 max-w-3xl">
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight">
             Préférences — Espace {USER_ROLE_LABELS[activeRole]}
@@ -304,6 +366,15 @@ export function SettingsSection({
             />
           </label>
         </div>
+
+        <AccountsPanel
+          est={est}
+          roster={roster}
+          activeRole={activeRole}
+          currentTeacherName={currentTeacherName}
+          canManageAccounts={false}
+          onSaveRoster={onSaveRoster}
+        />
       </div>
     );
   }
@@ -326,6 +397,7 @@ export function SettingsSection({
             { id: 'identite', label: 'Identité & Site', icon: Palette },
             { id: 'horaires', label: 'Horaires EDT & Appel', icon: Clock },
             { id: 'listes', label: 'Listes déroulantes', icon: ListChecks },
+            { id: 'comptes', label: 'Comptes d’accès', icon: KeyRound },
             { id: 'droits', label: 'Droits & Salles élèves', icon: Shield },
             { id: 'modules', label: 'Modules', icon: SlidersHorizontal },
           ].map((t) => {
@@ -349,6 +421,18 @@ export function SettingsSection({
         </div>
       </div>
 
+      {section === 'comptes' ? (
+        <div className="bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+          <AccountsPanel
+            est={est}
+            roster={roster}
+            activeRole={activeRole}
+            currentTeacherName={currentTeacherName}
+            canManageAccounts={isAdmin}
+            onSaveRoster={onSaveRoster}
+          />
+        </div>
+      ) : (
       <form
         onSubmit={handleSaveAllAdmin}
         className="bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5"
@@ -674,6 +758,94 @@ export function SettingsSection({
                 ))}
               </div>
             </div>
+
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-bold block">
+                    Lignes repères EDT (Récréations &amp; Pause repas)
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    Ligne jaune fine (2px) pour les récréations · ligne rouge fine (2px) pour la pause repas
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={resetBreakLines}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+                    title="Restaurer 10h00, 12h00, 13h45 et 15h30"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" /> Par défaut
+                  </button>
+                  <button
+                    type="button"
+                    onClick={addBreakLine}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Ajouter une ligne
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-2">
+                {activeBreakLines.map((bl, idx) => (
+                  <div key={bl.id} className="grid grid-cols-12 gap-2 items-center text-xs">
+                    <div className="col-span-1 flex items-center justify-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={bl.enabled}
+                        onChange={(e) => updateBreakLine(idx, { enabled: e.target.checked })}
+                        title={bl.enabled ? 'Masquer cette ligne' : 'Afficher cette ligne'}
+                      />
+                    </div>
+                    <div className="col-span-3 flex items-center gap-2">
+                      <span
+                        className="w-5 shrink-0 rounded-full"
+                        style={{
+                          height: '2px',
+                          backgroundColor: bl.kind === 'lunch' ? '#ef4444' : '#facc15',
+                        }}
+                      />
+                      <select
+                        value={bl.kind}
+                        onChange={(e) =>
+                          updateBreakLine(idx, { kind: e.target.value as 'recess' | 'lunch' })
+                        }
+                        className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                      >
+                        <option value="recess">Récréation (jaune)</option>
+                        <option value="lunch">Pause repas (rouge)</option>
+                      </select>
+                    </div>
+                    <input
+                      type="time"
+                      value={bl.time}
+                      onChange={(e) => updateBreakLine(idx, { time: e.target.value })}
+                      className="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs font-mono"
+                    />
+                    <input
+                      value={bl.label || ''}
+                      onChange={(e) => updateBreakLine(idx, { label: e.target.value })}
+                      placeholder="Libellé (ex. Récréation M2 / M3)"
+                      className="col-span-4 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeBreakLine(idx)}
+                      className="col-span-1 flex justify-center text-slate-400 hover:text-red-600 cursor-pointer"
+                      title="Supprimer cette ligne"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+                {activeBreakLines.length === 0 && (
+                  <p className="text-[11px] text-slate-500 italic">
+                    Aucune ligne repère configurée. Cliquez sur « Par défaut » pour restaurer les lignes.
+                  </p>
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -925,6 +1097,7 @@ export function SettingsSection({
           </button>
         </div>
       </form>
+      )}
     </div>
   );
 }

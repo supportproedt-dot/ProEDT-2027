@@ -27,6 +27,7 @@ import type {
   WeekType,
 } from '../../types/proedt';
 import {
+  DEFAULT_BREAK_LINES,
   DURATION_PRESETS,
   SCHOOL_DAYS,
   autoPickRoomSmart,
@@ -173,6 +174,124 @@ export function TimetableSection({
     text: string;
     isFallback: boolean;
   } | null>(null);
+
+  // Interactive mouse resize state
+  const [resizing, setResizing] = useState<{
+    slot: ScheduleSlot;
+    startY: number;
+    origDuration: number;
+    previewEnd: string;
+    previewMinutes: number;
+  } | null>(null);
+  const resizingRef = useRef<typeof resizing>(null);
+  resizingRef.current = resizing;
+
+  const activeBreakLines = useMemo(() => {
+    const raw = Array.isArray(settings.breakLines) ? settings.breakLines : DEFAULT_BREAK_LINES;
+    return raw
+      .filter((b) => b.enabled && /^\d{2}:\d{2}$/.test(b.time))
+      .slice()
+      .sort((a, b) => timeToMinutes(a.time) - timeToMinutes(b.time));
+  }, [settings.breakLines]);
+
+  const formatDurationCompact = (minutes: number): string => {
+    if (minutes < 60) return `${minutes} min`;
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    return m === 0 ? `${h}h` : `${h}h${String(m).padStart(2, '0')}`;
+  };
+
+  useEffect(() => {
+    if (!resizing) return;
+    const onMove = (e: MouseEvent) => {
+      const cur = resizingRef.current;
+      if (!cur) return;
+      const dy = e.clientY - cur.startY;
+      // 74px ≈ 55 minutes row height
+      const deltaMinutes = Math.round((dy / 74) * 55 / 15) * 15;
+      let nextDur = Math.max(30, Math.min(240, cur.origDuration + deltaMinutes));
+      const startMin = timeToMinutes(cur.slot.startTime);
+      let candidateEnd = startMin + nextDur;
+      // Snap cleanly to any slot end within 10 min
+      const snapTarget = timeSlots.find(
+        (ts) => Math.abs(timeToMinutes(ts.end) - candidateEnd) <= 10 && timeToMinutes(ts.end) - startMin >= 30
+      );
+      if (snapTarget) {
+        candidateEnd = timeToMinutes(snapTarget.end);
+        nextDur = candidateEnd - startMin;
+      }
+      setResizing({
+        ...cur,
+        previewEnd: minutesToTime(candidateEnd),
+        previewMinutes: nextDur,
+      });
+    };
+    const onUp = async () => {
+      const cur = resizingRef.current;
+      setResizing(null);
+      if (!cur) return;
+      if (cur.previewEnd && cur.previewEnd !== cur.slot.endTime) {
+        await onSaveSlot(
+          {
+            day: cur.slot.day,
+            startTime: cur.slot.startTime,
+            endTime: cur.previewEnd,
+            subject: cur.slot.subject,
+            className: cur.slot.className,
+            teacherName: cur.slot.teacherName,
+            roomName: cur.slot.roomName,
+            status: cur.slot.status,
+            weekType: cur.slot.weekType || 'AB',
+            isExceptional: Boolean(cur.slot.isExceptional),
+            exceptionDate: cur.slot.exceptionDate,
+            cancelledDates: cur.slot.cancelledDates || [],
+            color: cur.slot.color || '',
+            note: cur.slot.note || '',
+            replacementTeacher: cur.slot.replacementTeacher || '',
+            replacementRoom: cur.slot.replacementRoom || '',
+            id: cur.slot.id,
+          },
+          true
+        );
+      }
+    };
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'ns-resize';
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [Boolean(resizing)]);
+
+  const handleQuickWeekType = async (slot: ScheduleSlot, nextType: WeekType) => {
+    if ((slot.weekType || 'AB') === nextType) return;
+    await onSaveSlot(
+      {
+        day: slot.day,
+        startTime: slot.startTime,
+        endTime: slot.endTime,
+        subject: slot.subject,
+        className: slot.className,
+        teacherName: slot.teacherName,
+        roomName: slot.roomName,
+        status: slot.status,
+        weekType: nextType,
+        isExceptional: Boolean(slot.isExceptional),
+        exceptionDate: slot.exceptionDate,
+        cancelledDates: slot.cancelledDates || [],
+        color: slot.color || '',
+        note: slot.note || '',
+        replacementTeacher: slot.replacementTeacher || '',
+        replacementRoom: slot.replacementRoom || '',
+        id: slot.id,
+      },
+      true
+    );
+  };
 
   // Print modal
   const [printOpen, setPrintOpen] = useState(false);
@@ -713,6 +832,19 @@ export function TimetableSection({
     const cornerBadge = isAnnual
       ? badgeOverride || (slot.weekType === 'A' || slot.weekType === 'B' ? slot.weekType : undefined)
       : undefined;
+    const editable = canModifySlot(slot);
+    const isResizingThis = resizing?.slot.id === slot.id;
+    const actualDuration = isResizingThis
+      ? resizing.previewMinutes
+      : computeDurationMinutes(slot.startTime, slot.endTime);
+    const endShown = isResizingThis ? resizing.previewEnd : slot.endTime;
+    const rowDef = timeSlots.find((t) => t.start === slot.startTime);
+    const rowDuration = rowDef ? computeDurationMinutes(rowDef.start, rowDef.end) : 55;
+    const showDurationBadge = isResizingThis || Math.abs(actualDuration - rowDuration) >= 10;
+    const extendedHeightPx =
+      !printActive && !compact && actualDuration > rowDuration + 10
+        ? Math.round((actualDuration / Math.max(30, rowDuration)) * 66)
+        : undefined;
 
     return (
       <div
@@ -720,6 +852,7 @@ export function TimetableSection({
         role="button"
         tabIndex={0}
         onClick={(e) => {
+          if (resizingRef.current) return;
           e.stopPropagation();
           setSelectedSlot(slot);
           setSelectedEmptyCell(null);
@@ -743,13 +876,12 @@ export function TimetableSection({
             weekType: slot.weekType || 'AB',
           });
         }}
-        style={
-          isCancelled
-            ? undefined
-            : { borderLeftColor: accentHex, borderLeftWidth: '4px' }
-        }
-        className={`relative h-full w-full text-left rounded-md border transition-all cursor-pointer select-none ${
-          compact ? 'p-1 pb-4 text-[10px]' : 'p-1.5 text-[11px]'
+        style={{
+          ...(isCancelled ? {} : { borderLeftColor: accentHex, borderLeftWidth: '4px' }),
+          ...(extendedHeightPx ? { minHeight: `${extendedHeightPx}px`, zIndex: 15 } : {}),
+        }}
+        className={`group relative h-full w-full text-left rounded-md border transition-all cursor-pointer select-none ${
+          compact ? 'p-1 pb-4 text-[10px]' : 'p-1.5 pb-3 text-[11px]'
         } ${
           isCancelled
             ? 'bg-red-50 dark:bg-red-950/35 border-red-300 dark:border-red-800 border-l-4 border-l-red-500'
@@ -758,8 +890,36 @@ export function TimetableSection({
               : isRoomChanged
                 ? 'bg-sky-50 dark:bg-sky-950/30 border-sky-300 dark:border-sky-800'
                 : 'bg-slate-50/90 dark:bg-[#0F161E] border-slate-200 dark:border-slate-700 hover:bg-white dark:hover:bg-slate-800/80'
-        } ${isSelected ? 'ring-2 ring-[var(--accent)]' : ''}`}
+        } ${isSelected ? 'ring-2 ring-[var(--accent)]' : ''} ${
+          isResizingThis ? 'ring-2 ring-[var(--accent)] shadow-lg z-30' : ''
+        }`}
       >
+        {/* Quick inline frequency switcher (hover / selected, hidden in print) */}
+        {editable && !printActive && !isResizingThis && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            className="no-print opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity absolute -top-2.5 right-1 z-20 inline-flex rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0F161E] shadow-xs overflow-hidden text-[8.5px] font-mono font-bold"
+            translate="no"
+          >
+            {(['AB', 'A', 'B'] as WeekType[]).map((wt) => (
+              <button
+                key={wt}
+                type="button"
+                title={`Fréquence : ${wt === 'AB' ? 'Toutes semaines (AB)' : `Semaine ${wt}`}`}
+                onClick={() => handleQuickWeekType(slot, wt)}
+                className={`px-1 py-0.5 cursor-pointer leading-none ${
+                  (slot.weekType || 'AB') === wt
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {wt}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="flex items-start justify-between gap-1 leading-tight">
           <span
             className={`font-bold truncate ${
@@ -770,6 +930,11 @@ export function TimetableSection({
           >
             {slot.subject}
           </span>
+          {showDurationBadge && (
+            <span className="shrink-0 font-mono text-[8.5px] font-bold px-1 rounded bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+              {formatDurationCompact(actualDuration)}
+            </span>
+          )}
         </div>
         <div className="text-slate-600 dark:text-slate-300 truncate leading-tight mt-0.5">
           {filterMode !== 'class' && <span className="font-medium">{slot.className}</span>}
@@ -805,6 +970,12 @@ export function TimetableSection({
             Chgt. salle
           </div>
         )}
+        {/* Live resize tooltip */}
+        {isResizingThis && (
+          <div className="no-print absolute -bottom-6 left-1/2 -translate-x-1/2 z-40 whitespace-nowrap rounded-md bg-slate-900 text-white px-2 py-0.5 font-mono text-[10px] font-bold shadow-lg">
+            {slot.startTime} – {endShown} · {formatDurationCompact(actualDuration)}
+          </div>
+        )}
         {/* Bottom-right A / B badge for superimposed/alternating courses in annual view */}
         {cornerBadge && (
           <span
@@ -817,6 +988,28 @@ export function TimetableSection({
           >
             {cornerBadge}
           </span>
+        )}
+        {/* Interactive bottom resize handle (mouse drag for duration) */}
+        {editable && !printActive && (
+          <div
+            title="Glisser verticalement pour redimensionner la durée"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const origDur = computeDurationMinutes(slot.startTime, slot.endTime);
+              setResizing({
+                slot,
+                startY: e.clientY,
+                origDuration: origDur,
+                previewEnd: slot.endTime,
+                previewMinutes: origDur,
+              });
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="no-print absolute left-1 right-6 bottom-0 h-2 cursor-ns-resize flex items-end justify-center pb-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
+          >
+            <span className="w-7 h-1 rounded-full bg-slate-400/80 dark:bg-slate-500/80" />
+          </div>
         )}
       </div>
     );
@@ -1197,137 +1390,229 @@ export function TimetableSection({
             </tr>
           </thead>
           <tbody>
-            {timeSlots.map((ts) => (
-              <tr key={ts.id}>
-                <td className="p-1.5 border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 text-center align-middle font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-400">
-                  <div className="font-bold text-slate-800 dark:text-slate-200">{ts.start}</div>
-                  <div>{ts.end}</div>
-                  {ts.label && (
-                    <div className="text-[9.5px] text-slate-400 mt-0.5">{ts.label}</div>
-                  )}
-                </td>
+            {timeSlots.map((ts, rowIdx) => {
+              const prevTs = rowIdx > 0 ? timeSlots[rowIdx - 1] : null;
+              const tsStartMin = timeToMinutes(ts.start);
+              const tsEndMin = timeToMinutes(ts.end);
+              const boundaryLinesBefore = activeBreakLines.filter((b) => {
+                const m = timeToMinutes(b.time);
+                if (!prevTs) return m <= tsStartMin;
+                const prevEndMin = timeToMinutes(prevTs.end);
+                return m >= prevEndMin && m <= tsStartMin;
+              });
+              const inSlotLines = activeBreakLines.filter((b) => {
+                const m = timeToMinutes(b.time);
+                return m > tsStartMin && m < tsEndMin;
+              });
+              const boundaryLinesAfter =
+                rowIdx === timeSlots.length - 1
+                  ? activeBreakLines.filter((b) => timeToMinutes(b.time) >= tsEndMin)
+                  : [];
 
-                {SCHOOL_DAYS.map((day) => {
-                  const wedFree = isWednesdayAfternoon(day, ts.start, settings);
-                  const key = getSlotKey(day, ts.start);
-                  const slots = cellSlotsMap.get(key) || [];
-
-                  if (wedFree && slots.length === 0) {
-                    return (
-                      <td
-                        key={day}
-                        className="edt-wed-free h-[74px] p-1 border border-slate-200 dark:border-slate-700 bg-slate-200/75 dark:bg-slate-800/60 text-center align-middle select-none"
-                        onDoubleClick={() => canEditEdt && openCreateModal(day, ts.start, ts.end)}
-                      >
-                        <span className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
-                          Libre
-                        </span>
-                      </td>
-                    );
-                  }
-
-                  const abSplit =
-                    activeWeekFilter === 'AB' &&
-                    slots.some((s) => s.weekType === 'A' || s.weekType === 'B') &&
-                    !slots.every((s) => !s.weekType || s.weekType === 'AB');
-
-                  const isEmptySelected =
-                    selectedEmptyCell?.day === day && selectedEmptyCell?.startTime === ts.start;
-
-                  return (
+              const renderBreakRow = (b: (typeof activeBreakLines)[number]) => {
+                const isLunch = b.kind === 'lunch';
+                return (
+                  <tr key={`brk-${b.id}`} className="edt-break-line-row" aria-label={b.label || b.time}>
                     <td
-                      key={day}
-                      onClick={() => {
-                        setSelectedSlot(null);
-                        setSelectedEmptyCell({
-                          day,
-                          startTime: ts.start,
-                          endTime: ts.end,
-                          weekType: activeWeekFilter === 'AB' ? 'AB' : activeWeekFilter,
-                        });
-                      }}
-                      onDoubleClick={() => {
-                        if (canEditEdt) {
-                          openCreateModal(
-                            day,
-                            ts.start,
-                            ts.end,
-                            activeWeekFilter === 'AB' ? 'AB' : activeWeekFilter
-                          );
-                        }
-                      }}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        setSelectedEmptyCell({
-                          day,
-                          startTime: ts.start,
-                          endTime: ts.end,
-                          weekType: activeWeekFilter === 'AB' ? 'AB' : activeWeekFilter,
-                        });
-                        setContextMenu({
-                          x: Math.min(e.clientX, window.innerWidth - 230),
-                          y: Math.min(e.clientY, window.innerHeight - 240),
-                          day,
-                          startTime: ts.start,
-                          endTime: ts.end,
-                          weekType: activeWeekFilter === 'AB' ? 'AB' : activeWeekFilter,
-                        });
-                      }}
-                      className={`h-[74px] p-1 border border-slate-200 dark:border-slate-700 align-top transition-colors ${
-                        wedFree
-                          ? 'bg-slate-200/50 dark:bg-slate-800/40'
-                          : 'bg-white dark:bg-[#131B24]'
-                      } ${isEmptySelected ? 'ring-2 ring-inset ring-[var(--accent)]/50' : ''}`}
+                      colSpan={SCHOOL_DAYS.length + 1}
+                      className="p-0 relative h-[2px] border-0"
                     >
-                      {slots.length === 0 ? (
-                        <div className="h-full w-full min-h-[60px] flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity no-print">
-                          {canEditEdt && (
-                            <span className="text-[10px] text-slate-400">+ double-clic</span>
-                          )}
-                        </div>
-                      ) : abSplit ? (
-                        <div className="grid grid-cols-2 gap-1 h-full min-h-[62px]">
-                          <div className="flex flex-col gap-1 h-full min-w-0">
-                            {slots
-                              .filter((s) => !s.weekType || s.weekType === 'AB' || s.weekType === 'A')
-                              .map((s) => renderSlotCard(s, true, 'A'))}
-                            {slots.filter((s) => s.weekType === 'A' || s.weekType === 'AB' || !s.weekType).length === 0 && (
-                              <div className="relative h-full rounded border border-dashed border-slate-200 dark:border-slate-700">
-                                <span
-                                  translate="no"
-                                  className="notranslate absolute bottom-0.5 right-1 font-mono text-[9px] font-bold text-slate-400"
-                                >
-                                  A
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                          <div className="flex flex-col gap-1 h-full min-w-0">
-                            {slots
-                              .filter((s) => !s.weekType || s.weekType === 'AB' || s.weekType === 'B')
-                              .map((s) => renderSlotCard(s, true, 'B'))}
-                            {slots.filter((s) => s.weekType === 'B' || s.weekType === 'AB' || !s.weekType).length === 0 && (
-                              <div className="relative h-full rounded border border-dashed border-slate-200 dark:border-slate-700">
-                                <span
-                                  translate="no"
-                                  className="notranslate absolute bottom-0.5 right-1 font-mono text-[9px] font-bold text-slate-400"
-                                >
-                                  B
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex flex-col gap-1 h-full min-h-[62px]">
-                          {slots.map((s) => renderSlotCard(s, slots.length > 1))}
-                        </div>
-                      )}
+                      <div
+                        title={`${b.label || (isLunch ? 'Pause repas' : 'Récréation')} — ${b.time}`}
+                        style={{
+                          height: '2px',
+                          backgroundColor: isLunch ? '#ef4444' : '#facc15',
+                        }}
+                        className="w-full"
+                      />
                     </td>
-                  );
-                })}
-              </tr>
-            ))}
+                  </tr>
+                );
+              };
+
+              return (
+                <React.Fragment key={ts.id}>
+                  {boundaryLinesBefore.map(renderBreakRow)}
+                  <tr>
+                    <td className="relative p-1.5 border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 text-center align-middle font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-400">
+                      <div className="font-bold text-slate-800 dark:text-slate-200">{ts.start}</div>
+                      <div>{ts.end}</div>
+                      {ts.label && (
+                        <div className="text-[9.5px] text-slate-400 mt-0.5">{ts.label}</div>
+                      )}
+                      {inSlotLines.map((b) => {
+                        const pct =
+                          ((timeToMinutes(b.time) - tsStartMin) /
+                            Math.max(1, tsEndMin - tsStartMin)) *
+                          100;
+                        const isLunch = b.kind === 'lunch';
+                        return (
+                          <div
+                            key={`in-lbl-${b.id}`}
+                            style={{ top: `${pct}%`, transform: 'translateY(-50%)' }}
+                            className="absolute inset-x-0 pointer-events-none z-20 flex items-center justify-center"
+                          >
+                            <span
+                              style={{
+                                backgroundColor: isLunch ? '#ef4444' : '#facc15',
+                                color: isLunch ? '#ffffff' : '#0f172a',
+                              }}
+                              className="px-1 rounded text-[7.5px] font-bold leading-tight shadow-2xs"
+                            >
+                              {b.time}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </td>
+
+                    {SCHOOL_DAYS.map((day) => {
+                      const wedFree = isWednesdayAfternoon(day, ts.start, settings);
+                      const key = getSlotKey(day, ts.start);
+                      const slots = cellSlotsMap.get(key) || [];
+
+                      const renderInSlotLines = () =>
+                        inSlotLines.map((b) => {
+                          const pct =
+                            ((timeToMinutes(b.time) - tsStartMin) /
+                              Math.max(1, tsEndMin - tsStartMin)) *
+                            100;
+                          const isLunch = b.kind === 'lunch';
+                          return (
+                            <div
+                              key={`in-${b.id}-${day}`}
+                              title={`${b.label || (isLunch ? 'Pause repas' : 'Récréation')} — ${b.time}`}
+                              style={{
+                                top: `${pct}%`,
+                                height: '2px',
+                                backgroundColor: isLunch ? '#ef4444' : '#facc15',
+                              }}
+                              className="absolute inset-x-0 pointer-events-none z-20"
+                            />
+                          );
+                        });
+
+                      if (wedFree && slots.length === 0) {
+                        return (
+                          <td
+                            key={day}
+                            className="relative edt-wed-free h-[74px] p-1 border border-slate-200 dark:border-slate-700 bg-slate-200/75 dark:bg-slate-800/60 text-center align-middle select-none"
+                            onDoubleClick={() => canEditEdt && openCreateModal(day, ts.start, ts.end)}
+                          >
+                            {renderInSlotLines()}
+                            <span className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                              Libre
+                            </span>
+                          </td>
+                        );
+                      }
+
+                      const abSplit =
+                        activeWeekFilter === 'AB' &&
+                        slots.some((s) => s.weekType === 'A' || s.weekType === 'B') &&
+                        !slots.every((s) => !s.weekType || s.weekType === 'AB');
+
+                      const isEmptySelected =
+                        selectedEmptyCell?.day === day && selectedEmptyCell?.startTime === ts.start;
+
+                      return (
+                        <td
+                          key={day}
+                          onClick={() => {
+                            setSelectedSlot(null);
+                            setSelectedEmptyCell({
+                              day,
+                              startTime: ts.start,
+                              endTime: ts.end,
+                              weekType: activeWeekFilter === 'AB' ? 'AB' : activeWeekFilter,
+                            });
+                          }}
+                          onDoubleClick={() => {
+                            if (canEditEdt) {
+                              openCreateModal(
+                                day,
+                                ts.start,
+                                ts.end,
+                                activeWeekFilter === 'AB' ? 'AB' : activeWeekFilter
+                              );
+                            }
+                          }}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            setSelectedEmptyCell({
+                              day,
+                              startTime: ts.start,
+                              endTime: ts.end,
+                              weekType: activeWeekFilter === 'AB' ? 'AB' : activeWeekFilter,
+                            });
+                            setContextMenu({
+                              x: Math.min(e.clientX, window.innerWidth - 230),
+                              y: Math.min(e.clientY, window.innerHeight - 240),
+                              day,
+                              startTime: ts.start,
+                              endTime: ts.end,
+                              weekType: activeWeekFilter === 'AB' ? 'AB' : activeWeekFilter,
+                            });
+                          }}
+                          className={`relative overflow-visible h-[74px] p-1 border border-slate-200 dark:border-slate-700 align-top transition-colors ${
+                            wedFree
+                              ? 'bg-slate-200/50 dark:bg-slate-800/40'
+                              : 'bg-white dark:bg-[#131B24]'
+                          } ${isEmptySelected ? 'ring-2 ring-inset ring-[var(--accent)]/50' : ''}`}
+                        >
+                          {renderInSlotLines()}
+                          {slots.length === 0 ? (
+                            <div className="h-full w-full min-h-[60px] flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity no-print">
+                              {canEditEdt && (
+                                <span className="text-[10px] text-slate-400">+ double-clic</span>
+                              )}
+                            </div>
+                          ) : abSplit ? (
+                            <div className="grid grid-cols-2 gap-1 h-full min-h-[62px]">
+                              <div className="flex flex-col gap-1 h-full min-w-0">
+                                {slots
+                                  .filter((s) => !s.weekType || s.weekType === 'AB' || s.weekType === 'A')
+                                  .map((s) => renderSlotCard(s, true, 'A'))}
+                                {slots.filter((s) => s.weekType === 'A' || s.weekType === 'AB' || !s.weekType).length === 0 && (
+                                  <div className="relative h-full rounded border border-dashed border-slate-200 dark:border-slate-700">
+                                    <span
+                                      translate="no"
+                                      className="notranslate absolute bottom-0.5 right-1 font-mono text-[9px] font-bold text-slate-400"
+                                    >
+                                      A
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                              <div className="flex flex-col gap-1 h-full min-w-0">
+                                {slots
+                                  .filter((s) => !s.weekType || s.weekType === 'AB' || s.weekType === 'B')
+                                  .map((s) => renderSlotCard(s, true, 'B'))}
+                                {slots.filter((s) => s.weekType === 'B' || s.weekType === 'AB' || !s.weekType).length === 0 && (
+                                  <div className="relative h-full rounded border border-dashed border-slate-200 dark:border-slate-700">
+                                    <span
+                                      translate="no"
+                                      className="notranslate absolute bottom-0.5 right-1 font-mono text-[9px] font-bold text-slate-400"
+                                    >
+                                      B
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex flex-col gap-1 h-full min-h-[62px]">
+                              {slots.map((s) => renderSlotCard(s, slots.length > 1))}
+                            </div>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                  {boundaryLinesAfter.map(renderBreakRow)}
+                </React.Fragment>
+              );
+            })}
           </tbody>
         </table>
 

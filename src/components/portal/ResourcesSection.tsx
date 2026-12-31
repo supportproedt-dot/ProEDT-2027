@@ -191,6 +191,11 @@ export function ResourcesSection({
         defaultRoom: editItem.defaultRoom || '',
         studentBookable: Boolean(editItem.studentBookable),
         subjectColor: editItem.subjectColor || '',
+        accountLogin: editItem.accountLogin,
+        accountPassword: editItem.accountPassword,
+        accountSpace: editItem.accountSpace,
+        accountActive: editItem.accountActive,
+        accountPasswordUpdatedAt: editItem.accountPasswordUpdatedAt,
       },
       isEditingRoster
     );
@@ -222,6 +227,7 @@ export function ResourcesSection({
       showTeacherRoom?: boolean;
       showRoomFlag?: boolean;
       showColor?: boolean;
+      showAccountLogin?: boolean;
     }
   ) => {
     const q = search.trim().toLowerCase();
@@ -231,7 +237,8 @@ export function ResourcesSection({
         i.name.toLowerCase().includes(q) ||
         (i.detail || '').toLowerCase().includes(q) ||
         (i.className || '').toLowerCase().includes(q) ||
-        (i.defaultRoom || '').toLowerCase().includes(q)
+        (i.defaultRoom || '').toLowerCase().includes(q) ||
+        (i.accountLogin || '').toLowerCase().includes(q)
     );
     if (list.length === 0) {
       return (
@@ -247,6 +254,7 @@ export function ResourcesSection({
             <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400">
               <th className="py-2.5 px-4">Nom</th>
               <th className="py-2.5 px-4">Code</th>
+              {opts?.showAccountLogin && <th className="py-2.5 px-4">Identifiant</th>}
               {opts?.showClass && <th className="py-2.5 px-4">Classe</th>}
               {opts?.showBirthDate && <th className="py-2.5 px-4">Naissance</th>}
               {opts?.showTeacherRoom && <th className="py-2.5 px-4">Salle habituelle</th>}
@@ -269,6 +277,11 @@ export function ResourcesSection({
                   <td className="py-2.5 px-4 font-mono text-xs text-slate-500">
                     {item.code || '—'}
                   </td>
+                  {opts?.showAccountLogin && (
+                    <td className="py-2.5 px-4 font-mono text-xs text-[var(--accent-text)]">
+                      {item.accountLogin || '—'}
+                    </td>
+                  )}
                   {opts?.showClass && (
                     <td className="py-2.5 px-4 text-slate-600 dark:text-slate-300">
                       {item.className || '—'}
@@ -866,13 +879,13 @@ export function ResourcesSection({
             renderTable(
               roster.filter((r) => r.kind === 'student'),
               'Aucun élève affiché dans la liste.',
-              { showClass: true, showBirthDate: true }
+              { showClass: true, showBirthDate: true, showAccountLogin: true }
             )}
           {subTab === 'equipes' &&
             renderTable(
               roster.filter((r) => r.kind === 'teacher' || r.kind === 'staff'),
               'Aucun membre d’équipe.',
-              { showTeacherRoom: true }
+              { showTeacherRoom: true, showAccountLogin: true }
             )}
           {subTab === 'salles' &&
             renderTable(

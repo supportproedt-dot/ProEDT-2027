@@ -51,6 +51,14 @@ export interface TimeSlotDef {
   label?: string;
 }
 
+export interface BreakLineDef {
+  id: string;
+  kind: 'recess' | 'lunch';
+  time: string;
+  label?: string;
+  enabled: boolean;
+}
+
 export interface StaffPermissions {
   editEdt: boolean;
   manageGrades: boolean;
@@ -79,6 +87,7 @@ export type CustomListKey =
 
 export interface EstablishmentSettings {
   timeSlots: TimeSlotDef[];
+  breakLines?: BreakLineDef[];
   customLists?: Partial<Record<CustomListKey, string[]>>;
   wednesdayAfternoonFree: boolean;
   wednesdayCutoffTime: string;
@@ -134,6 +143,11 @@ export interface RosterItem {
   defaultRoom?: string; // Default room assigned automatically for teacher
   studentBookable?: boolean; // Whether students may book this room
   subjectColor?: string; // Hex color for subject on EDT
+  accountLogin?: string; // Auto-generated p.nom(+num) ProEDT account login
+  accountPassword?: string; // Auto-generated or user-changed secure password
+  accountSpace?: UserSpaceRole; // Target ProEDT space for this account
+  accountActive?: boolean; // Whether the access account is active
+  accountPasswordUpdatedAt?: string; // ISO timestamp/date of last password update
   ownerId: string;
 }
 

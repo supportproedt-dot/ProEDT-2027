@@ -304,7 +304,8 @@ export async function saveRosterItem(
   const path = `establishments/${estId}/roster/${id}`;
   try {
     const ref = doc(db, 'establishments', estId, 'roster', id);
-    const payload = {
+    const validSpaces = ['admin', 'prof', 'vs', 'personnel', 'eleve', 'parent'];
+    const payload: Record<string, unknown> = {
       kind: item.kind,
       name: item.name.trim().slice(0, 140),
       code: (item.code || '').slice(0, 40),
@@ -319,6 +320,21 @@ export async function saveRosterItem(
       subjectColor: (item.subjectColor || '').slice(0, 20),
       updatedAt: serverTimestamp(),
     };
+    if (typeof item.accountLogin === 'string') {
+      payload.accountLogin = item.accountLogin.slice(0, 60);
+    }
+    if (typeof item.accountPassword === 'string') {
+      payload.accountPassword = item.accountPassword.slice(0, 120);
+    }
+    if (item.accountSpace && validSpaces.includes(item.accountSpace)) {
+      payload.accountSpace = item.accountSpace;
+    }
+    if (typeof item.accountActive === 'boolean') {
+      payload.accountActive = item.accountActive;
+    }
+    if (typeof item.accountPasswordUpdatedAt === 'string') {
+      payload.accountPasswordUpdatedAt = item.accountPasswordUpdatedAt.slice(0, 30);
+    }
     if (isUpdate) {
       await updateDoc(ref, payload);
     } else {

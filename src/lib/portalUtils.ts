@@ -1,4 +1,5 @@
 import type {
+  BreakLineDef,
   CommItem,
   CommMeta,
   CustomListKey,
@@ -145,8 +146,16 @@ export const DEFAULT_TIME_SLOTS: TimeSlotDef[] = [
   { id: 's4', start: '16:40', end: '17:35', label: 'S4' },
 ];
 
+export const DEFAULT_BREAK_LINES: BreakLineDef[] = [
+  { id: 'rec-am', kind: 'recess', time: '10:00', label: 'Récréation (M2 / M3)', enabled: true },
+  { id: 'lunch-start', kind: 'lunch', time: '12:00', label: 'Début pause repas', enabled: true },
+  { id: 'lunch-end', kind: 'lunch', time: '13:45', label: 'Fin pause repas', enabled: true },
+  { id: 'rec-pm', kind: 'recess', time: '15:30', label: 'Récréation (S2 / S3)', enabled: true },
+];
+
 export const DEFAULT_ESTABLISHMENT_SETTINGS: EstablishmentSettings = {
   timeSlots: DEFAULT_TIME_SLOTS,
+  breakLines: DEFAULT_BREAK_LINES,
   customLists: DEFAULT_CUSTOM_LISTS,
   wednesdayAfternoonFree: true,
   wednesdayCutoffTime: '12:30',
@@ -197,6 +206,9 @@ export function mergeEstablishmentSettings(
       Array.isArray(partial.timeSlots) && partial.timeSlots.length > 0
         ? partial.timeSlots
         : DEFAULT_ESTABLISHMENT_SETTINGS.timeSlots,
+    breakLines: Array.isArray(partial.breakLines)
+      ? partial.breakLines
+      : DEFAULT_BREAK_LINES,
     customLists: {
       ...DEFAULT_CUSTOM_LISTS,
       ...(partial.customLists || {}),
