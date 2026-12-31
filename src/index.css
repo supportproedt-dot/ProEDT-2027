@@ -93,18 +93,53 @@ html {
   .edt-print-table th,
   .edt-print-table td {
     border: 1px solid #94a3b8 !important;
-    padding: 3px !important;
+    padding: 2.5px 3px !important;
     vertical-align: top !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
+  .edt-print-table tbody tr {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
   .edt-print-table tbody td {
-    height: 52px !important;
+    height: 48px !important;
+    min-height: 0 !important;
+  }
+  .edt-print-table .edt-cell-inner {
+    min-height: 0 !important;
+  }
+  .edt-print-table tbody tr.edt-break-line-row,
+  .edt-print-table tbody tr.edt-break-line-row td {
+    height: 0 !important;
+    min-height: 0 !important;
+    max-height: 2px !important;
+    padding: 0 !important;
+    border: none !important;
+    line-height: 0 !important;
+    font-size: 0 !important;
+  }
+  .edt-print-table .edt-break-line-bar {
+    height: 2px !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .edt-print-table .edt-break-line-badge {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
   .edt-print-bw * {
     background-color: #ffffff !important;
     color: #0f172a !important;
     border-color: #475569 !important;
+  }
+  .edt-print-bw .edt-break-line-bar[data-kind="lunch"] {
+    background-color: #0f172a !important;
+    height: 2px !important;
+  }
+  .edt-print-bw .edt-break-line-bar[data-kind="recess"] {
+    background-color: #64748b !important;
+    height: 2px !important;
   }
   .edt-print-bw .edt-wed-free {
     background-color: #e5e7eb !important;

@@ -1392,120 +1392,167 @@ export function TimetableSection({
           <tbody>
             {timeSlots.map((ts, rowIdx) => {
               const prevTs = rowIdx > 0 ? timeSlots[rowIdx - 1] : null;
+              const nextTs = rowIdx < timeSlots.length - 1 ? timeSlots[rowIdx + 1] : null;
               const tsStartMin = timeToMinutes(ts.start);
               const tsEndMin = timeToMinutes(ts.end);
-              const boundaryLinesBefore = activeBreakLines.filter((b) => {
+
+              const topBoundaryLines = activeBreakLines.filter((b) => {
                 const m = timeToMinutes(b.time);
                 if (!prevTs) return m <= tsStartMin;
                 const prevEndMin = timeToMinutes(prevTs.end);
-                return m >= prevEndMin && m <= tsStartMin;
+                // If gap contains a break line, attach it to the top of this row (unless strictly closer to prevEnd with another line also in gap)
+                return m > prevEndMin && m <= tsStartMin;
+              });
+              const bottomBoundaryLines = activeBreakLines.filter((b) => {
+                const m = timeToMinutes(b.time);
+                if (!nextTs) return m >= tsEndMin;
+                return m === tsEndMin;
               });
               const inSlotLines = activeBreakLines.filter((b) => {
                 const m = timeToMinutes(b.time);
                 return m > tsStartMin && m < tsEndMin;
               });
-              const boundaryLinesAfter =
-                rowIdx === timeSlots.length - 1
-                  ? activeBreakLines.filter((b) => timeToMinutes(b.time) >= tsEndMin)
-                  : [];
 
-              const renderBreakRow = (b: (typeof activeBreakLines)[number]) => {
-                const isLunch = b.kind === 'lunch';
-                return (
-                  <tr key={`brk-${b.id}`} className="edt-break-line-row" aria-label={b.label || b.time}>
-                    <td
-                      colSpan={SCHOOL_DAYS.length + 1}
-                      className="p-0 relative h-[2px] border-0"
-                    >
-                      <div
-                        title={`${b.label || (isLunch ? 'Pause repas' : 'Récréation')} — ${b.time}`}
-                        style={{
-                          height: '2px',
-                          backgroundColor: isLunch ? '#ef4444' : '#facc15',
-                        }}
-                        className="w-full"
-                      />
-                    </td>
-                  </tr>
-                );
-              };
-
-              return (
-                <React.Fragment key={ts.id}>
-                  {boundaryLinesBefore.map(renderBreakRow)}
-                  <tr>
-                    <td className="relative p-1.5 border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 text-center align-middle font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-400">
-                      <div className="font-bold text-slate-800 dark:text-slate-200">{ts.start}</div>
-                      <div>{ts.end}</div>
-                      {ts.label && (
-                        <div className="text-[9.5px] text-slate-400 mt-0.5">{ts.label}</div>
-                      )}
-                      {inSlotLines.map((b) => {
-                        const pct =
-                          ((timeToMinutes(b.time) - tsStartMin) /
-                            Math.max(1, tsEndMin - tsStartMin)) *
-                          100;
-                        const isLunch = b.kind === 'lunch';
-                        return (
+              const renderBreakBars = (showLabels: boolean) => (
+                <>
+                  {topBoundaryLines.map((b, idx) => {
+                    const isLunch = b.kind === 'lunch';
+                    const topOffset = idx === 0 ? -1 : idx * 3 - 1;
+                    return (
+                      <React.Fragment key={`top-${b.id}`}>
+                        <div
+                          title={`${b.label || (isLunch ? 'Pause repas' : 'Récréation')} — ${b.time}`}
+                          data-kind={b.kind}
+                          style={{
+                            top: `${topOffset}px`,
+                            height: '2px',
+                            backgroundColor: isLunch ? '#ef4444' : '#facc15',
+                          }}
+                          className="edt-break-line-bar absolute inset-x-0 pointer-events-none z-20"
+                        />
+                        {showLabels && (
                           <div
-                            key={`in-lbl-${b.id}`}
-                            style={{ top: `${pct}%`, transform: 'translateY(-50%)' }}
-                            className="absolute inset-x-0 pointer-events-none z-20 flex items-center justify-center"
+                            style={{ top: `${topOffset}px`, transform: 'translateY(-50%)' }}
+                            className="absolute inset-x-0 pointer-events-none z-30 flex items-center justify-center"
                           >
                             <span
                               style={{
                                 backgroundColor: isLunch ? '#ef4444' : '#facc15',
                                 color: isLunch ? '#ffffff' : '#0f172a',
                               }}
-                              className="px-1 rounded text-[7.5px] font-bold leading-tight shadow-2xs"
+                              className="edt-break-line-badge px-1 rounded text-[7.5px] font-bold leading-tight shadow-2xs"
                             >
                               {b.time}
                             </span>
                           </div>
-                        );
-                      })}
-                    </td>
-
-                    {SCHOOL_DAYS.map((day) => {
-                      const wedFree = isWednesdayAfternoon(day, ts.start, settings);
-                      const key = getSlotKey(day, ts.start);
-                      const slots = cellSlotsMap.get(key) || [];
-
-                      const renderInSlotLines = () =>
-                        inSlotLines.map((b) => {
-                          const pct =
-                            ((timeToMinutes(b.time) - tsStartMin) /
-                              Math.max(1, tsEndMin - tsStartMin)) *
-                            100;
-                          const isLunch = b.kind === 'lunch';
-                          return (
-                            <div
-                              key={`in-${b.id}-${day}`}
-                              title={`${b.label || (isLunch ? 'Pause repas' : 'Récréation')} — ${b.time}`}
-                              style={{
-                                top: `${pct}%`,
-                                height: '2px',
-                                backgroundColor: isLunch ? '#ef4444' : '#facc15',
-                              }}
-                              className="absolute inset-x-0 pointer-events-none z-20"
-                            />
-                          );
-                        });
-
-                      if (wedFree && slots.length === 0) {
-                        return (
-                          <td
-                            key={day}
-                            className="relative edt-wed-free h-[74px] p-1 border border-slate-200 dark:border-slate-700 bg-slate-200/75 dark:bg-slate-800/60 text-center align-middle select-none"
-                            onDoubleClick={() => canEditEdt && openCreateModal(day, ts.start, ts.end)}
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                  {inSlotLines.map((b) => {
+                    const pct =
+                      ((timeToMinutes(b.time) - tsStartMin) /
+                        Math.max(1, tsEndMin - tsStartMin)) *
+                      100;
+                    const isLunch = b.kind === 'lunch';
+                    return (
+                      <React.Fragment key={`in-${b.id}`}>
+                        <div
+                          title={`${b.label || (isLunch ? 'Pause repas' : 'Récréation')} — ${b.time}`}
+                          data-kind={b.kind}
+                          style={{
+                            top: `${pct}%`,
+                            height: '2px',
+                            backgroundColor: isLunch ? '#ef4444' : '#facc15',
+                          }}
+                          className="edt-break-line-bar absolute inset-x-0 pointer-events-none z-20"
+                        />
+                        {showLabels && (
+                          <div
+                            style={{ top: `${pct}%`, transform: 'translateY(-50%)' }}
+                            className="absolute inset-x-0 pointer-events-none z-30 flex items-center justify-center"
                           >
-                            {renderInSlotLines()}
-                            <span className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
-                              Libre
+                            <span
+                              style={{
+                                backgroundColor: isLunch ? '#ef4444' : '#facc15',
+                                color: isLunch ? '#ffffff' : '#0f172a',
+                              }}
+                              className="edt-break-line-badge px-1 rounded text-[7.5px] font-bold leading-tight shadow-2xs"
+                            >
+                              {b.time}
                             </span>
-                          </td>
-                        );
-                      }
+                          </div>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                  {bottomBoundaryLines.map((b, idx) => {
+                    const isLunch = b.kind === 'lunch';
+                    const bottomOffset = idx === 0 ? -1 : idx * 3 - 1;
+                    return (
+                      <React.Fragment key={`bot-${b.id}`}>
+                        <div
+                          title={`${b.label || (isLunch ? 'Pause repas' : 'Récréation')} — ${b.time}`}
+                          data-kind={b.kind}
+                          style={{
+                            bottom: `${bottomOffset}px`,
+                            height: '2px',
+                            backgroundColor: isLunch ? '#ef4444' : '#facc15',
+                          }}
+                          className="edt-break-line-bar absolute inset-x-0 pointer-events-none z-20"
+                        />
+                        {showLabels && (
+                          <div
+                            style={{ bottom: `${bottomOffset}px`, transform: 'translateY(50%)' }}
+                            className="absolute inset-x-0 pointer-events-none z-30 flex items-center justify-center"
+                          >
+                            <span
+                              style={{
+                                backgroundColor: isLunch ? '#ef4444' : '#facc15',
+                                color: isLunch ? '#ffffff' : '#0f172a',
+                              }}
+                              className="edt-break-line-badge px-1 rounded text-[7.5px] font-bold leading-tight shadow-2xs"
+                            >
+                              {b.time}
+                            </span>
+                          </div>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </>
+              );
+
+              return (
+                <tr key={ts.id}>
+                  <td className="relative p-1.5 border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 text-center align-middle font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-400">
+                    {renderBreakBars(true)}
+                    <div className="font-bold text-slate-800 dark:text-slate-200">{ts.start}</div>
+                    <div>{ts.end}</div>
+                    {ts.label && (
+                      <div className="text-[9.5px] text-slate-400 mt-0.5">{ts.label}</div>
+                    )}
+                  </td>
+
+                  {SCHOOL_DAYS.map((day) => {
+                    const wedFree = isWednesdayAfternoon(day, ts.start, settings);
+                    const key = getSlotKey(day, ts.start);
+                    const slots = cellSlotsMap.get(key) || [];
+
+                    if (wedFree && slots.length === 0) {
+                      return (
+                        <td
+                          key={day}
+                          className="relative edt-wed-free h-[74px] p-1 border border-slate-200 dark:border-slate-700 bg-slate-200/75 dark:bg-slate-800/60 text-center align-middle select-none"
+                          onDoubleClick={() => canEditEdt && openCreateModal(day, ts.start, ts.end)}
+                        >
+                          {renderBreakBars(false)}
+                          <span className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                            Libre
+                          </span>
+                        </td>
+                      );
+                    }
 
                       const abSplit =
                         activeWeekFilter === 'AB' &&
@@ -1560,15 +1607,15 @@ export function TimetableSection({
                               : 'bg-white dark:bg-[#131B24]'
                           } ${isEmptySelected ? 'ring-2 ring-inset ring-[var(--accent)]/50' : ''}`}
                         >
-                          {renderInSlotLines()}
+                          {renderBreakBars(false)}
                           {slots.length === 0 ? (
-                            <div className="h-full w-full min-h-[60px] flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity no-print">
+                            <div className="edt-cell-inner h-full w-full min-h-[60px] flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity no-print">
                               {canEditEdt && (
                                 <span className="text-[10px] text-slate-400">+ double-clic</span>
                               )}
                             </div>
                           ) : abSplit ? (
-                            <div className="grid grid-cols-2 gap-1 h-full min-h-[62px]">
+                            <div className="edt-cell-inner grid grid-cols-2 gap-1 h-full min-h-[62px]">
                               <div className="flex flex-col gap-1 h-full min-w-0">
                                 {slots
                                   .filter((s) => !s.weekType || s.weekType === 'AB' || s.weekType === 'A')
@@ -1601,16 +1648,14 @@ export function TimetableSection({
                               </div>
                             </div>
                           ) : (
-                            <div className="flex flex-col gap-1 h-full min-h-[62px]">
+                            <div className="edt-cell-inner flex flex-col gap-1 h-full min-h-[62px]">
                               {slots.map((s) => renderSlotCard(s, slots.length > 1))}
                             </div>
                           )}
                         </td>
                       );
                     })}
-                  </tr>
-                  {boundaryLinesAfter.map(renderBreakRow)}
-                </React.Fragment>
+                </tr>
               );
             })}
           </tbody>
