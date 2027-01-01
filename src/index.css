@@ -150,13 +150,14 @@ html {
     height: 54px !important;
     max-height: 54px !important;
     min-height: 0 !important;
-    overflow: hidden !important;
+    overflow: visible !important;
   }
   .edt-print-table tbody tr.edt-lunch-row .edt-cell-inner {
     height: 20px !important;
     max-height: 20px !important;
   }
   .edt-print-table .edt-slot-card {
+    overflow: hidden !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }

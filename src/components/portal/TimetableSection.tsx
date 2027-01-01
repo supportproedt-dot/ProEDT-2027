@@ -285,8 +285,8 @@ export function TimetableSection({
       const cur = resizingRef.current;
       if (!cur) return;
       const dy = e.clientY - cur.startY;
-      // 74px ≈ 55 minutes row height
-      const deltaMinutes = Math.round((dy / 74) * 55 / 15) * 15;
+      // 72px = locked course row height ≈ 55 minutes
+      const deltaMinutes = Math.round(((dy / 72) * 55) / 15) * 15;
       let nextDur = Math.max(30, Math.min(240, cur.origDuration + deltaMinutes));
       const startMin = timeToMinutes(cur.slot.startTime);
       let candidateEnd = startMin + nextDur;
@@ -971,7 +971,53 @@ export function TimetableSection({
     return 'Vue générale — Tous les cours';
   };
 
-  const renderSlotCard = (slot: ScheduleSlot, compact = false, badgeOverride?: 'A' | 'B') => {
+  const computeSlotSpanHeightPx = (
+    startTime: string,
+    endTime: string,
+    rowIdx: number,
+    isPrint: boolean
+  ): number => {
+    const courseH = isPrint ? 60 : 72;
+    const lunchH = isPrint ? 24 : 38;
+    const pad = isPrint ? 6 : 8;
+    const rowH = (idx: number) => (isLunchSlot(timeSlots[idx]) ? lunchH : courseH);
+    const eMin = timeToMinutes(endTime);
+    const sMin = timeToMinutes(startTime);
+    if (rowIdx < 0 || rowIdx >= timeSlots.length || eMin <= sMin) {
+      return Math.max(20, (timeSlots[rowIdx] ? rowH(rowIdx) : courseH) - pad);
+    }
+    let total = 0;
+    for (let k = rowIdx; k < timeSlots.length; k++) {
+      const rs = timeToMinutes(timeSlots[k].start);
+      const re = timeToMinutes(timeSlots[k].end);
+      const dur = Math.max(1, re - rs);
+      const h = rowH(k);
+      if (eMin >= re) {
+        total += h;
+      } else if (eMin > rs) {
+        total += ((eMin - rs) / dur) * h;
+        break;
+      } else {
+        break;
+      }
+    }
+    if (total <= 0) {
+      const baseDur = Math.max(
+        1,
+        timeToMinutes(timeSlots[rowIdx].end) - timeToMinutes(timeSlots[rowIdx].start)
+      );
+      total = ((eMin - sMin) / baseDur) * rowH(rowIdx);
+    }
+    return Math.max(26, Math.round(total - pad));
+  };
+
+  const renderSlotCard = (
+    slot: ScheduleSlot,
+    compact = false,
+    badgeOverride?: 'A' | 'B',
+    rowIdx?: number,
+    allowSpanOverlay = true
+  ) => {
     const isAnnual = activeWeekFilter === 'AB';
     // In Annual view, hide temporary cancellations/replacements — clean recurring structure only
     const cancelledOnDate = !isAnnual && isSlotCancelledOnDate(slot, refDateIso);
@@ -1011,8 +1057,25 @@ export function TimetableSection({
       ? resizing.previewMinutes
       : computeDurationMinutes(slot.startTime, slot.endTime);
     const endShown = isResizingThis ? resizing.previewEnd : slot.endTime;
-    const rowDef = timeSlots.find((t) => t.start === slot.startTime);
+    const rowDef =
+      typeof rowIdx === 'number' && rowIdx >= 0
+        ? timeSlots[rowIdx]
+        : timeSlots.find((t) => t.start === slot.startTime);
+    const resolvedRowIdx =
+      typeof rowIdx === 'number' && rowIdx >= 0
+        ? rowIdx
+        : timeSlots.findIndex((t) => t.start === slot.startTime);
     const rowDuration = rowDef ? computeDurationMinutes(rowDef.start, rowDef.end) : 55;
+    const baseInnerH =
+      rowDef && isLunchSlot(rowDef) ? (printActive ? 20 : 30) : printActive ? 54 : 64;
+    const targetSpanPx =
+      allowSpanOverlay && resolvedRowIdx >= 0
+        ? computeSlotSpanHeightPx(slot.startTime, endShown, resolvedRowIdx, printActive)
+        : baseInnerH;
+    const needsCustomHeight =
+      allowSpanOverlay &&
+      resolvedRowIdx >= 0 &&
+      (isResizingThis || Math.abs(targetSpanPx - baseInnerH) >= 6);
     const showDurationBadge = isResizingThis || Math.abs(actualDuration - rowDuration) >= 10;
     const isNormalSolid = !isCancelled && !isReplaced && !isRoomChanged;
     const lightSolid = isNormalSolid && isLightHex(accentHex);
@@ -1074,18 +1137,30 @@ export function TimetableSection({
             weekType: slot.weekType || 'AB',
           });
         }}
-        style={
-          isNormalSolid
+        style={{
+          ...(isNormalSolid
             ? { backgroundColor: accentHex, borderColor: accentHex }
             : isCancelled
               ? {
                   backgroundImage:
                     'repeating-linear-gradient(-45deg, rgba(239,68,68,0.14), rgba(239,68,68,0.14) 5px, rgba(254,242,242,0.96) 5px, rgba(254,242,242,0.96) 10px)',
                 }
-              : undefined
-        }
-        className={`edt-slot-card group relative h-full min-h-0 flex-1 w-full text-left rounded-md border transition-all cursor-pointer select-none ${
-          isResizingThis ? 'overflow-visible z-30' : 'overflow-hidden'
+              : {}),
+          ...(needsCustomHeight
+            ? {
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                height: `${targetSpanPx}px`,
+                zIndex: isResizingThis ? 35 : 15,
+              }
+            : {}),
+        }}
+        className={`edt-slot-card group w-full text-left rounded-md border transition-colors cursor-pointer select-none ${
+          needsCustomHeight ? '' : 'relative h-full min-h-0 flex-1'
+        } ${
+          isResizingThis ? 'overflow-visible' : 'overflow-hidden'
         } ${compact ? 'px-1 py-0.5 text-[10px]' : 'px-1.5 py-1 text-[11px]'} ${
           isCancelled
             ? 'edt-slot-cancelled bg-red-50 dark:bg-red-950/45 border-red-400 dark:border-red-700 border-dashed'
@@ -1935,11 +2010,16 @@ export function TimetableSection({
                               )}
                             </div>
                           ) : abSplit ? (
-                            <div className={`edt-cell-inner grid grid-cols-2 gap-1 ${innerHeightCls} w-full overflow-hidden`}>
-                              <div className="flex flex-col gap-1 h-full min-h-0 min-w-0">
-                                {slots
-                                  .filter((s) => !s.weekType || s.weekType === 'AB' || s.weekType === 'A')
-                                  .map((s) => renderSlotCard(s, true, 'A'))}
+                            <div className={`edt-cell-inner relative grid grid-cols-2 gap-1 ${innerHeightCls} w-full overflow-visible`}>
+                              <div className="relative flex flex-col gap-1 h-full min-h-0 min-w-0">
+                                {(() => {
+                                  const aSlots = slots.filter(
+                                    (s) => !s.weekType || s.weekType === 'AB' || s.weekType === 'A'
+                                  );
+                                  return aSlots.map((s) =>
+                                    renderSlotCard(s, true, 'A', rowIdx, aSlots.length === 1)
+                                  );
+                                })()}
                                 {slots.filter((s) => s.weekType === 'A' || s.weekType === 'AB' || !s.weekType).length === 0 && (
                                   <div className="relative h-full rounded border border-dashed border-slate-200 dark:border-slate-700">
                                     <span
@@ -1951,10 +2031,15 @@ export function TimetableSection({
                                   </div>
                                 )}
                               </div>
-                              <div className="flex flex-col gap-1 h-full min-h-0 min-w-0">
-                                {slots
-                                  .filter((s) => !s.weekType || s.weekType === 'AB' || s.weekType === 'B')
-                                  .map((s) => renderSlotCard(s, true, 'B'))}
+                              <div className="relative flex flex-col gap-1 h-full min-h-0 min-w-0">
+                                {(() => {
+                                  const bSlots = slots.filter(
+                                    (s) => !s.weekType || s.weekType === 'AB' || s.weekType === 'B'
+                                  );
+                                  return bSlots.map((s) =>
+                                    renderSlotCard(s, true, 'B', rowIdx, bSlots.length === 1)
+                                  );
+                                })()}
                                 {slots.filter((s) => s.weekType === 'B' || s.weekType === 'AB' || !s.weekType).length === 0 && (
                                   <div className="relative h-full rounded border border-dashed border-slate-200 dark:border-slate-700">
                                     <span
@@ -1968,8 +2053,10 @@ export function TimetableSection({
                               </div>
                             </div>
                           ) : (
-                            <div className={`edt-cell-inner flex flex-col gap-1 ${innerHeightCls} w-full overflow-hidden`}>
-                              {slots.map((s) => renderSlotCard(s, slots.length > 1))}
+                            <div className={`edt-cell-inner relative flex flex-col gap-1 ${innerHeightCls} w-full overflow-visible`}>
+                              {slots.map((s) =>
+                                renderSlotCard(s, slots.length > 1, undefined, rowIdx, slots.length === 1)
+                              )}
                             </div>
                           )}
                         </td>
