@@ -37,22 +37,39 @@ function formatAuthError(error: unknown): string {
 }
 
 export function AdminAuthPanel({ onSuccess }: { onSuccess?: () => void }) {
-  const { signInGoogle, signInEmail, signUpEmail, resetPasswordEmail } = useApp();
+  const {
+    signInGoogle,
+    lastGoogleError,
+    clearLastGoogleError,
+    signInEmail,
+    signUpEmail,
+    resetPasswordEmail,
+  } = useApp();
   const [mode, setMode] = useState<'login' | 'signup' | 'reset'>('login');
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   const handleGoogle = async () => {
+    if (busy || googleBusy) return;
     setErrorMsg(null);
     setInfoMsg(null);
-    const signedUser = await signInGoogle();
-    if (signedUser) {
-      onSuccess?.();
+    clearLastGoogleError();
+    setGoogleBusy(true);
+    setBusy(true);
+    try {
+      const signedUser = await signInGoogle();
+      if (signedUser) {
+        onSuccess?.();
+      }
+    } finally {
+      setGoogleBusy(false);
+      setBusy(false);
     }
   };
 
@@ -60,6 +77,7 @@ export function AdminAuthPanel({ onSuccess }: { onSuccess?: () => void }) {
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
+    clearLastGoogleError();
 
     if (!email.trim()) {
       setErrorMsg('Saisissez votre adresse e-mail.');
@@ -100,9 +118,15 @@ export function AdminAuthPanel({ onSuccess }: { onSuccess?: () => void }) {
         className="w-full inline-flex items-center justify-center gap-2.5 px-5 py-3 rounded-xl bg-[var(--accent)] text-white text-sm font-semibold hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-60"
       >
         <ShieldCheck className="w-4 h-4" />
-        <span>Continuer avec Google</span>
+        <span>{googleBusy ? 'Connexion Google…' : 'Continuer avec Google'}</span>
         <ArrowRight className="w-4 h-4" />
       </button>
+
+      {lastGoogleError && !errorMsg && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300 leading-relaxed text-left">
+          {lastGoogleError}
+        </div>
+      )}
 
       <div className="relative flex items-center py-1">
         <div className="flex-1 border-t border-slate-200 dark:border-slate-800" />
@@ -120,6 +144,7 @@ export function AdminAuthPanel({ onSuccess }: { onSuccess?: () => void }) {
               setMode('login');
               setErrorMsg(null);
               setInfoMsg(null);
+              clearLastGoogleError();
             }}
             className={`py-1.5 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
               mode === 'login'
@@ -135,6 +160,7 @@ export function AdminAuthPanel({ onSuccess }: { onSuccess?: () => void }) {
               setMode('signup');
               setErrorMsg(null);
               setInfoMsg(null);
+              clearLastGoogleError();
             }}
             className={`py-1.5 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
               mode === 'signup'

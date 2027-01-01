@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -46,6 +46,8 @@ interface AppContextValue {
   darkMode: boolean;
   toggleDarkMode: () => void;
   signInGoogle: () => Promise<User | null>;
+  lastGoogleError: string | null;
+  clearLastGoogleError: () => void;
   signInEmail: (email: string, password: string) => Promise<User>;
   signUpEmail: (email: string, password: string, displayName?: string) => Promise<User>;
   resetPasswordEmail: (email: string) => Promise<void>;
@@ -88,6 +90,87 @@ function readCachedConfig(): SiteConfig {
   return DEFAULT_SITE_CONFIG;
 }
 
+function formatGoogleAuthError(error: unknown): {
+  ignored: boolean;
+  code: string;
+  message: string;
+} {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code: unknown }).code)
+      : '';
+  const rawMsg = error instanceof Error ? error.message : String(error ?? '');
+  const suffix = code ? ` (${code})` : '';
+
+  if (
+    code === 'auth/popup-closed-by-user' ||
+    rawMsg.includes('popup-closed-by-user') ||
+    code === 'auth/cancelled-popup-request' ||
+    rawMsg.includes('cancelled-popup-request')
+  ) {
+    return { ignored: true, code, message: '' };
+  }
+
+  switch (code) {
+    case 'auth/unauthorized-domain': {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'ce domaine';
+      return {
+        ignored: false,
+        code,
+        message: `Domaine non autorisé par Firebase : « ${host} ». Ajoutez-le dans Firebase Console → Authentication → Settings → Domaines autorisés${suffix}.`,
+      };
+    }
+    case 'auth/popup-blocked':
+      return {
+        ignored: false,
+        code,
+        message: `La fenêtre Google a été bloquée par le navigateur. Autorisez les fenêtres pop-up pour ce site${suffix}.`,
+      };
+    case 'auth/operation-not-allowed':
+      return {
+        ignored: false,
+        code,
+        message: `La connexion Google n’est pas activée dans Firebase Console → Authentication → Sign-in method${suffix}.`,
+      };
+    case 'auth/network-request-failed':
+      return {
+        ignored: false,
+        code,
+        message: `Erreur réseau pendant la connexion Google. Vérifiez votre connexion Internet${suffix}.`,
+      };
+    case 'auth/account-exists-with-different-credential':
+      return {
+        ignored: false,
+        code,
+        message: `Ce compte existe déjà avec une autre méthode de connexion (ex. e-mail/mot de passe)${suffix}.`,
+      };
+    case 'auth/web-storage-unsupported':
+      return {
+        ignored: false,
+        code,
+        message: `Le stockage du navigateur ou les cookies tiers sont bloqués, ce qui empêche la connexion Google${suffix}.`,
+      };
+    case 'auth/user-disabled':
+      return {
+        ignored: false,
+        code,
+        message: `Ce compte Google a été désactivé${suffix}.`,
+      };
+    case 'auth/internal-error':
+      return {
+        ignored: false,
+        code,
+        message: `Erreur interne lors de l’authentification Google. Vérifiez les cookies tiers / bloqueurs de pub et le domaine autorisé${suffix}.`,
+      };
+    default:
+      return {
+        ignored: false,
+        code,
+        message: `Connexion Google impossible${suffix}${!code && rawMsg ? ` : ${rawMsg.slice(0, 140)}` : ''}.`,
+      };
+  }
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [route, setRoute] = useState<string>(() => normalizePath(window.location.pathname));
   const [user, setUser] = useState<User | null>(null);
@@ -105,6 +188,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [siteConfig, setSiteConfig] = useState<SiteConfig>(() => readCachedConfig());
   const [accentColor, setAccentColorState] = useState<string>(() => readCachedConfig().accentColor || DEFAULT_ACCENT_COLOR);
+  const [lastGoogleError, setLastGoogleError] = useState<string | null>(null);
+  const googlePendingRef = useRef(false);
 
   useEffect(() => {
     testConnection();
@@ -186,7 +271,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => [...prev.slice(-3), { id, text, tone }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4500);
+    }, tone === 'error' ? 9500 : 4500);
   }, []);
 
   const dismissToast = useCallback((id: string) => {
@@ -203,18 +288,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const clearLastGoogleError = useCallback(() => {
+    setLastGoogleError(null);
+  }, []);
+
   const signInGoogle = useCallback(async (): Promise<User | null> => {
+    if (googlePendingRef.current) return null;
+    googlePendingRef.current = true;
+    setLastGoogleError(null);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
+      setUser(cred.user);
+      setEmailVerified(Boolean(cred.user.emailVerified));
       setAuthModalOpen(false);
       pushToast(`Connecté en tant que ${cred.user.displayName || cred.user.email}`, 'success');
       return cred.user;
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Connexion annulée.';
-      if (!msg.includes('popup-closed-by-user')) {
-        pushToast('Connexion Google impossible. Vérifiez l’autorisation de la fenêtre.', 'error');
+      const formatted = formatGoogleAuthError(error);
+      console.error('Google Sign-In failed:', formatted.code || 'unknown', error);
+      if (!formatted.ignored) {
+        setLastGoogleError(formatted.message);
+        pushToast(formatted.message, 'error');
       }
       return null;
+    } finally {
+      googlePendingRef.current = false;
     }
   }, [pushToast]);
 
@@ -357,6 +455,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         darkMode,
         toggleDarkMode,
         signInGoogle,
+        lastGoogleError,
+        clearLastGoogleError,
         signInEmail,
         signUpEmail,
         resetPasswordEmail,
