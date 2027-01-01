@@ -1798,43 +1798,26 @@ export function TimetableSection({
                 return false;
               };
 
-              const renderBreakBars = (showLabels: boolean, day?: SchoolDay) => (
+              const renderBreakBars = (isTimeCol: boolean, day?: SchoolDay) => (
                 <>
                   {topBoundaryLines.map((b, idx) => {
                     if (isBreakHiddenForDay(day, b.time)) return null;
                     const isLunch = b.kind === 'lunch';
                     const topOffset = idx === 0 ? -1 : idx * 3 - 1;
                     return (
-                      <React.Fragment key={`top-${b.id}`}>
-                        <div
-                          title={`${b.label || (isLunch ? 'Pause repas' : 'Récréation')} — ${b.time}`}
-                          data-kind={b.kind}
-                          style={{
-                            top: `${topOffset}px`,
-                            height: '2px',
-                            backgroundColor: isLunch ? '#ef4444' : '#facc15',
-                          }}
-                          className={`edt-break-line-bar absolute inset-x-0 pointer-events-none ${
-                            showLabels ? 'z-20' : 'z-[5]'
-                          }`}
-                        />
-                        {showLabels && (
-                          <div
-                            style={{ top: `${topOffset}px`, transform: 'translateY(-50%)' }}
-                            className="absolute inset-x-0 pointer-events-none z-30 flex items-center justify-center"
-                          >
-                            <span
-                              style={{
-                                backgroundColor: isLunch ? '#ef4444' : '#facc15',
-                                color: isLunch ? '#ffffff' : '#0f172a',
-                              }}
-                              className="edt-break-line-badge px-1 rounded text-[7.5px] font-bold leading-tight shadow-2xs"
-                            >
-                              {b.time}
-                            </span>
-                          </div>
-                        )}
-                      </React.Fragment>
+                      <div
+                        key={`top-${b.id}`}
+                        title={`${b.label || (isLunch ? 'Pause repas' : 'Récréation')} — ${b.time}`}
+                        data-kind={b.kind}
+                        style={{
+                          top: `${topOffset}px`,
+                          height: '2px',
+                          backgroundColor: isLunch ? '#ef4444' : '#facc15',
+                        }}
+                        className={`edt-break-line-bar absolute inset-x-0 pointer-events-none ${
+                          isTimeCol ? 'z-20' : 'z-[5]'
+                        }`}
+                      />
                     );
                   })}
                   {inSlotLines.map((b) => {
@@ -1845,36 +1828,19 @@ export function TimetableSection({
                       100;
                     const isLunch = b.kind === 'lunch';
                     return (
-                      <React.Fragment key={`in-${b.id}`}>
-                        <div
-                          title={`${b.label || (isLunch ? 'Pause repas' : 'Récréation')} — ${b.time}`}
-                          data-kind={b.kind}
-                          style={{
-                            top: `${pct}%`,
-                            height: '2px',
-                            backgroundColor: isLunch ? '#ef4444' : '#facc15',
-                          }}
-                          className={`edt-break-line-bar absolute inset-x-0 pointer-events-none ${
-                            showLabels ? 'z-20' : 'z-[5]'
-                          }`}
-                        />
-                        {showLabels && (
-                          <div
-                            style={{ top: `${pct}%`, transform: 'translateY(-50%)' }}
-                            className="absolute inset-x-0 pointer-events-none z-30 flex items-center justify-center"
-                          >
-                            <span
-                              style={{
-                                backgroundColor: isLunch ? '#ef4444' : '#facc15',
-                                color: isLunch ? '#ffffff' : '#0f172a',
-                              }}
-                              className="edt-break-line-badge px-1 rounded text-[7.5px] font-bold leading-tight shadow-2xs"
-                            >
-                              {b.time}
-                            </span>
-                          </div>
-                        )}
-                      </React.Fragment>
+                      <div
+                        key={`in-${b.id}`}
+                        title={`${b.label || (isLunch ? 'Pause repas' : 'Récréation')} — ${b.time}`}
+                        data-kind={b.kind}
+                        style={{
+                          top: `${pct}%`,
+                          height: '2px',
+                          backgroundColor: isLunch ? '#ef4444' : '#facc15',
+                        }}
+                        className={`edt-break-line-bar absolute inset-x-0 pointer-events-none ${
+                          isTimeCol ? 'z-20' : 'z-[5]'
+                        }`}
+                      />
                     );
                   })}
                   {bottomBoundaryLines.map((b, idx) => {
@@ -1882,36 +1848,19 @@ export function TimetableSection({
                     const isLunch = b.kind === 'lunch';
                     const bottomOffset = idx === 0 ? -1 : idx * 3 - 1;
                     return (
-                      <React.Fragment key={`bot-${b.id}`}>
-                        <div
-                          title={`${b.label || (isLunch ? 'Pause repas' : 'Récréation')} — ${b.time}`}
-                          data-kind={b.kind}
-                          style={{
-                            bottom: `${bottomOffset}px`,
-                            height: '2px',
-                            backgroundColor: isLunch ? '#ef4444' : '#facc15',
-                          }}
-                          className={`edt-break-line-bar absolute inset-x-0 pointer-events-none ${
-                            showLabels ? 'z-20' : 'z-[5]'
-                          }`}
-                        />
-                        {showLabels && (
-                          <div
-                            style={{ bottom: `${bottomOffset}px`, transform: 'translateY(50%)' }}
-                            className="absolute inset-x-0 pointer-events-none z-30 flex items-center justify-center"
-                          >
-                            <span
-                              style={{
-                                backgroundColor: isLunch ? '#ef4444' : '#facc15',
-                                color: isLunch ? '#ffffff' : '#0f172a',
-                              }}
-                              className="edt-break-line-badge px-1 rounded text-[7.5px] font-bold leading-tight shadow-2xs"
-                            >
-                              {b.time}
-                            </span>
-                          </div>
-                        )}
-                      </React.Fragment>
+                      <div
+                        key={`bot-${b.id}`}
+                        title={`${b.label || (isLunch ? 'Pause repas' : 'Récréation')} — ${b.time}`}
+                        data-kind={b.kind}
+                        style={{
+                          bottom: `${bottomOffset}px`,
+                          height: '2px',
+                          backgroundColor: isLunch ? '#ef4444' : '#facc15',
+                        }}
+                        className={`edt-break-line-bar absolute inset-x-0 pointer-events-none ${
+                          isTimeCol ? 'z-20' : 'z-[5]'
+                        }`}
+                      />
                     );
                   })}
                 </>

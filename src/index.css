@@ -176,13 +176,6 @@ html {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
-  .edt-print-table .edt-break-line-badge {
-    font-size: 6.5px !important;
-    line-height: 1 !important;
-    padding: 1px 3px !important;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
-  }
   .edt-print-bw * {
     background-color: #ffffff !important;
     color: #0f172a !important;
