@@ -135,8 +135,8 @@ html {
     break-inside: avoid !important;
   }
   .edt-print-table tbody td {
-    height: 50px !important;
-    max-height: 50px !important;
+    height: 60px !important;
+    max-height: 60px !important;
     min-height: 0 !important;
   }
   .edt-print-table tbody tr.edt-lunch-row td {
@@ -147,8 +147,8 @@ html {
     padding-bottom: 1.5px !important;
   }
   .edt-print-table .edt-cell-inner {
-    height: 44px !important;
-    max-height: 44px !important;
+    height: 54px !important;
+    max-height: 54px !important;
     min-height: 0 !important;
     overflow: hidden !important;
   }
