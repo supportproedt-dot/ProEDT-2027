@@ -136,7 +136,7 @@ function formatGoogleAuthError(error: unknown): {
       return {
         ignored: false,
         code,
-        message: `Erreur réseau pendant la connexion Google. Vérifiez votre connexion Internet${suffix}.`,
+        message: `Connexion réseau bloquée vers Google/Firebase. Vérifiez qu’un bloqueur de pub/traceur (Brave, uBlock, antivirus), la protection contre le pistage, un VPN ou le réseau (établissement/proxy) ne bloque pas « firebaseapp.com » ou « googleapis.com », puis réessayez${suffix}.`,
       };
     case 'auth/account-exists-with-different-credential':
       return {

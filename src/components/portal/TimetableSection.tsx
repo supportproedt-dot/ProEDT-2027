@@ -1140,38 +1140,38 @@ export function TimetableSection({
         style={{
           ...(isNormalSolid
             ? { backgroundColor: accentHex, borderColor: accentHex }
-            : isCancelled
+              : isCancelled
+                ? {
+                    backgroundImage:
+                      'repeating-linear-gradient(-45deg, rgba(239,68,68,0.16), rgba(239,68,68,0.16) 5px, rgba(254,242,242,1) 5px, rgba(254,242,242,1) 10px)',
+                  }
+                : {}),
+            ...(needsCustomHeight
               ? {
-                  backgroundImage:
-                    'repeating-linear-gradient(-45deg, rgba(239,68,68,0.14), rgba(239,68,68,0.14) 5px, rgba(254,242,242,0.96) 5px, rgba(254,242,242,0.96) 10px)',
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: `${targetSpanPx}px`,
+                  zIndex: isResizingThis ? 45 : 25,
                 }
               : {}),
-          ...(needsCustomHeight
-            ? {
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                right: 0,
-                height: `${targetSpanPx}px`,
-                zIndex: isResizingThis ? 35 : 15,
-              }
-            : {}),
-        }}
-        className={`edt-slot-card group w-full text-left rounded-md border transition-colors cursor-pointer select-none ${
-          needsCustomHeight ? '' : 'relative h-full min-h-0 flex-1'
-        } ${
-          isResizingThis ? 'overflow-visible' : 'overflow-hidden'
-        } ${compact ? 'px-1 py-0.5 text-[10px]' : 'px-1.5 py-1 text-[11px]'} ${
-          isCancelled
-            ? 'edt-slot-cancelled bg-red-50 dark:bg-red-950/45 border-red-400 dark:border-red-700 border-dashed'
-            : isReplaced
-              ? 'bg-amber-100 dark:bg-amber-950/55 border-amber-500 dark:border-amber-600'
-              : isRoomChanged
-                ? 'bg-sky-100 dark:bg-sky-950/55 border-sky-500 dark:border-sky-600'
-                : 'shadow-2xs hover:brightness-95'
-        } ${isSelected ? 'ring-2 ring-offset-1 ring-[var(--accent)]' : ''} ${
-          isResizingThis ? 'ring-2 ring-[var(--accent)] shadow-lg' : ''
-        }`}
+          }}
+          className={`edt-slot-card group w-full text-left rounded-md border transition-colors cursor-pointer select-none ${
+            needsCustomHeight ? '' : 'relative z-[10] h-full min-h-0 flex-1'
+          } ${
+            isResizingThis ? 'overflow-visible' : 'overflow-hidden'
+          } ${compact ? 'px-1 py-0.5 text-[10px]' : 'px-1.5 py-1 text-[11px]'} ${
+            isCancelled
+              ? 'edt-slot-cancelled bg-red-50 dark:bg-[#2a1215] border-red-400 dark:border-red-700 border-dashed'
+              : isReplaced
+                ? 'bg-amber-100 dark:bg-[#2c1a08] border-amber-500 dark:border-amber-600'
+                : isRoomChanged
+                  ? 'bg-sky-100 dark:bg-[#082032] border-sky-500 dark:border-sky-600'
+                  : 'shadow-2xs hover:brightness-95'
+          } ${isSelected ? 'ring-2 ring-offset-1 ring-[var(--accent)]' : ''} ${
+            isResizingThis ? 'ring-2 ring-[var(--accent)] shadow-lg' : ''
+          }`}
       >
         {/* Quick inline frequency switcher (hover / selected, hidden in print) */}
         {editable && !printActive && !isResizingThis && (
@@ -1780,9 +1780,28 @@ export function TimetableSection({
                 return m > tsStartMin && m < tsEndMin;
               });
 
-              const renderBreakBars = (showLabels: boolean) => (
+              const isBreakHiddenForDay = (day: SchoolDay | undefined, breakTime: string): boolean => {
+                if (!day) return false;
+                const bMin = timeToMinutes(breakTime);
+                for (const s of filteredSlots) {
+                  if (s.day !== day) continue;
+                  // In annual AB view, only suppress the full-width break line when a full-width AB course crosses it;
+                  // single-week A/B cards sit at z-[25] above the z-[5] break bar so the free half still shows the line.
+                  if (activeWeekFilter === 'AB' && (s.weekType === 'A' || s.weekType === 'B')) {
+                    continue;
+                  }
+                  const sMin = timeToMinutes(s.startTime);
+                  const endStr = resizing?.slot.id === s.id ? resizing.previewEnd : s.endTime;
+                  const eMin = timeToMinutes(endStr);
+                  if (sMin < bMin && eMin > bMin) return true;
+                }
+                return false;
+              };
+
+              const renderBreakBars = (showLabels: boolean, day?: SchoolDay) => (
                 <>
                   {topBoundaryLines.map((b, idx) => {
+                    if (isBreakHiddenForDay(day, b.time)) return null;
                     const isLunch = b.kind === 'lunch';
                     const topOffset = idx === 0 ? -1 : idx * 3 - 1;
                     return (
@@ -1795,7 +1814,9 @@ export function TimetableSection({
                             height: '2px',
                             backgroundColor: isLunch ? '#ef4444' : '#facc15',
                           }}
-                          className="edt-break-line-bar absolute inset-x-0 pointer-events-none z-20"
+                          className={`edt-break-line-bar absolute inset-x-0 pointer-events-none ${
+                            showLabels ? 'z-20' : 'z-[5]'
+                          }`}
                         />
                         {showLabels && (
                           <div
@@ -1817,6 +1838,7 @@ export function TimetableSection({
                     );
                   })}
                   {inSlotLines.map((b) => {
+                    if (isBreakHiddenForDay(day, b.time)) return null;
                     const pct =
                       ((timeToMinutes(b.time) - tsStartMin) /
                         Math.max(1, tsEndMin - tsStartMin)) *
@@ -1832,7 +1854,9 @@ export function TimetableSection({
                             height: '2px',
                             backgroundColor: isLunch ? '#ef4444' : '#facc15',
                           }}
-                          className="edt-break-line-bar absolute inset-x-0 pointer-events-none z-20"
+                          className={`edt-break-line-bar absolute inset-x-0 pointer-events-none ${
+                            showLabels ? 'z-20' : 'z-[5]'
+                          }`}
                         />
                         {showLabels && (
                           <div
@@ -1854,6 +1878,7 @@ export function TimetableSection({
                     );
                   })}
                   {bottomBoundaryLines.map((b, idx) => {
+                    if (isBreakHiddenForDay(day, b.time)) return null;
                     const isLunch = b.kind === 'lunch';
                     const bottomOffset = idx === 0 ? -1 : idx * 3 - 1;
                     return (
@@ -1866,7 +1891,9 @@ export function TimetableSection({
                             height: '2px',
                             backgroundColor: isLunch ? '#ef4444' : '#facc15',
                           }}
-                          className="edt-break-line-bar absolute inset-x-0 pointer-events-none z-20"
+                          className={`edt-break-line-bar absolute inset-x-0 pointer-events-none ${
+                            showLabels ? 'z-20' : 'z-[5]'
+                          }`}
                         />
                         {showLabels && (
                           <div
@@ -1940,7 +1967,7 @@ export function TimetableSection({
                           className={`relative edt-wed-free ${cellHeightCls} p-1 border-r border-b border-slate-300 dark:border-slate-600 bg-slate-200/75 dark:bg-slate-800/60 text-center align-middle select-none`}
                           onDoubleClick={() => canEditEdt && openCreateModal(day, ts.start, ts.end)}
                         >
-                          {renderBreakBars(false)}
+                          {renderBreakBars(false, day)}
                         </td>
                       );
                     }
@@ -2000,7 +2027,7 @@ export function TimetableSection({
                                 : 'bg-white dark:bg-[#131B24]'
                           } ${isEmptySelected ? 'ring-2 ring-inset ring-[var(--accent)]/50' : ''}`}
                         >
-                          {renderBreakBars(false)}
+                          {renderBreakBars(false, day)}
                           {slots.length === 0 ? (
                             <div
                               className={`edt-cell-inner ${innerHeightCls} w-full overflow-hidden flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity no-print`}
