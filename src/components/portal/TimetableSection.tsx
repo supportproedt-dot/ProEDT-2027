@@ -971,44 +971,48 @@ export function TimetableSection({
     return 'Vue générale — Tous les cours';
   };
 
-  const computeSlotSpanHeightPx = (
+  const computeSlotSpanUnits = (
     startTime: string,
     endTime: string,
-    rowIdx: number,
-    isPrint: boolean
-  ): number => {
-    const courseH = isPrint ? 60 : 72;
-    const lunchH = isPrint ? 24 : 38;
-    const pad = isPrint ? 6 : 8;
-    const rowH = (idx: number) => (isLunchSlot(timeSlots[idx]) ? lunchH : courseH);
+    rowIdx: number
+  ): { courseUnits: number; lunchUnits: number } => {
     const eMin = timeToMinutes(endTime);
     const sMin = timeToMinutes(startTime);
     if (rowIdx < 0 || rowIdx >= timeSlots.length || eMin <= sMin) {
-      return Math.max(20, (timeSlots[rowIdx] ? rowH(rowIdx) : courseH) - pad);
+      return timeSlots[rowIdx] && isLunchSlot(timeSlots[rowIdx])
+        ? { courseUnits: 0, lunchUnits: 1 }
+        : { courseUnits: 1, lunchUnits: 0 };
     }
-    let total = 0;
+    let courseUnits = 0;
+    let lunchUnits = 0;
     for (let k = rowIdx; k < timeSlots.length; k++) {
       const rs = timeToMinutes(timeSlots[k].start);
       const re = timeToMinutes(timeSlots[k].end);
       const dur = Math.max(1, re - rs);
-      const h = rowH(k);
+      const isLunch = isLunchSlot(timeSlots[k]);
+      let fraction = 0;
       if (eMin >= re) {
-        total += h;
+        fraction = 1;
       } else if (eMin > rs) {
-        total += ((eMin - rs) / dur) * h;
-        break;
+        fraction = (eMin - rs) / dur;
       } else {
         break;
       }
+      if (isLunch) lunchUnits += fraction;
+      else courseUnits += fraction;
+      if (eMin < re) break;
     }
-    if (total <= 0) {
+    if (courseUnits + lunchUnits <= 0) {
       const baseDur = Math.max(
         1,
         timeToMinutes(timeSlots[rowIdx].end) - timeToMinutes(timeSlots[rowIdx].start)
       );
-      total = ((eMin - sMin) / baseDur) * rowH(rowIdx);
+      const frac = (eMin - sMin) / baseDur;
+      return isLunchSlot(timeSlots[rowIdx])
+        ? { courseUnits: 0, lunchUnits: frac }
+        : { courseUnits: frac, lunchUnits: 0 };
     }
-    return Math.max(26, Math.round(total - pad));
+    return { courseUnits, lunchUnits };
   };
 
   const renderSlotCard = (
@@ -1066,16 +1070,19 @@ export function TimetableSection({
         ? rowIdx
         : timeSlots.findIndex((t) => t.start === slot.startTime);
     const rowDuration = rowDef ? computeDurationMinutes(rowDef.start, rowDef.end) : 55;
-    const baseInnerH =
-      rowDef && isLunchSlot(rowDef) ? (printActive ? 20 : 30) : printActive ? 54 : 64;
-    const targetSpanPx =
+    const rowIsLunch = Boolean(rowDef && isLunchSlot(rowDef));
+    const spanUnits =
       allowSpanOverlay && resolvedRowIdx >= 0
-        ? computeSlotSpanHeightPx(slot.startTime, endShown, resolvedRowIdx, printActive)
-        : baseInnerH;
+        ? computeSlotSpanUnits(slot.startTime, endShown, resolvedRowIdx)
+        : rowIsLunch
+          ? { courseUnits: 0, lunchUnits: 1 }
+          : { courseUnits: 1, lunchUnits: 0 };
+    const spanHeightExpr = `max(20px, calc(var(--edt-course-h) * ${spanUnits.courseUnits.toFixed(4)} + var(--edt-lunch-h) * ${spanUnits.lunchUnits.toFixed(4)} - var(--edt-cell-pad)))`;
+    const spanDeltaUnits = Math.abs(spanUnits.courseUnits + spanUnits.lunchUnits - 1);
     const needsCustomHeight =
       allowSpanOverlay &&
       resolvedRowIdx >= 0 &&
-      (isResizingThis || Math.abs(targetSpanPx - baseInnerH) >= 6);
+      (isResizingThis || spanDeltaUnits >= 0.08);
     const showDurationBadge = isResizingThis || Math.abs(actualDuration - rowDuration) >= 10;
     const isNormalSolid = !isCancelled && !isReplaced && !isRoomChanged;
     const lightSolid = isNormalSolid && isLightHex(accentHex);
@@ -1152,7 +1159,7 @@ export function TimetableSection({
                   top: 0,
                   left: 0,
                   right: 0,
-                  height: `${targetSpanPx}px`,
+                  height: spanHeightExpr,
                   zIndex: isResizingThis ? 45 : 25,
                 }
               : {}),

@@ -40,6 +40,12 @@ html {
   display: none;
 }
 
+.edt-print-table {
+  --edt-course-h: 72px;
+  --edt-lunch-h: 38px;
+  --edt-cell-pad: 8px;
+}
+
 @media print {
   .no-print {
     display: none !important;
@@ -84,6 +90,9 @@ html {
     break-inside: avoid !important;
   }
   .edt-print-table {
+    --edt-course-h: 60px;
+    --edt-lunch-h: 24px;
+    --edt-cell-pad: 6.5px;
     width: 100% !important;
     min-width: 0 !important;
     table-layout: fixed !important;
