@@ -332,6 +332,11 @@ export async function saveRosterItem(
     if (typeof item.subject === 'string') {
       payload.subject = item.subject.trim().slice(0, 80);
     }
+    if (Array.isArray(item.memberIds)) {
+      payload.memberIds = Array.from(
+        new Set(item.memberIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0))
+      ).slice(0, 60);
+    }
     if (typeof item.accountLogin === 'string') {
       payload.accountLogin = item.accountLogin.slice(0, 60);
     }
@@ -382,12 +387,16 @@ export async function saveScheduleSlot(
   try {
     const ref = doc(db, 'establishments', estId, 'schedule', id);
     const cancelledDates = (slot.cancelledDates || []).slice(0, 80);
+    const studentIds = Array.from(
+      new Set((slot.studentIds || []).filter((x): x is string => typeof x === 'string' && x.trim().length > 0))
+    ).slice(0, 60);
     const common = {
       day: slot.day,
       startTime: slot.startTime.slice(0, 10),
       endTime: slot.endTime.slice(0, 10),
       subject: slot.subject.slice(0, 100),
       className: slot.className.slice(0, 60),
+      studentIds,
       teacherName: slot.teacherName.slice(0, 120),
       roomName: slot.roomName.slice(0, 60),
       status: slot.status,
@@ -419,6 +428,7 @@ export async function saveScheduleSlot(
       isExceptional: Boolean(slot.isExceptional),
       exceptionDate: slot.exceptionDate || '',
       cancelledDates,
+      studentIds,
     };
   } catch (error) {
     handleFirestoreError(error, isUpdate ? OperationType.UPDATE : OperationType.CREATE, path);

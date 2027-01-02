@@ -32,6 +32,7 @@ import {
 import { TimetableSection } from './TimetableSection';
 import { ManagedSelect } from './ManagedSelect';
 import { ImportExportBar } from './ImportExportBar';
+import { StudentPicker } from './StudentPicker';
 import {
   ImportWorkspace,
   type ImportDraftRow,
@@ -117,6 +118,7 @@ export function ResourcesSection({
   // Room reservation form
   const rooms = useMemo(() => roster.filter((r) => r.kind === 'room'), [roster]);
   const classes = useMemo(() => roster.filter((r) => r.kind === 'class'), [roster]);
+  const allStudents = useMemo(() => roster.filter((r) => r.kind === 'student'), [roster]);
   const bookableRooms = useMemo(() => {
     if (activeRole === 'eleve') {
       return rooms.filter(
@@ -182,10 +184,15 @@ export function ResourcesSection({
   };
 
   const getStudentsForClass = (cls: RosterItem): RosterItem[] => {
+    if (cls.kind === 'group' && cls.memberIds && cls.memberIds.length > 0) {
+      const idSet = new Set(cls.memberIds);
+      return allStudents
+        .filter((s) => idSet.has(s.id))
+        .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+    }
     const targetName = (cls.name || '').trim().toLowerCase();
     const targetCode = (cls.code || '').trim().toLowerCase();
     const parentName = cls.kind === 'group' ? (cls.className || '').trim().toLowerCase() : '';
-    const allStudents = roster.filter((r) => r.kind === 'student');
     const direct = allStudents.filter((s) => {
       const sc = (s.className || '').trim().toLowerCase();
       if (!sc) return false;
@@ -211,7 +218,8 @@ export function ResourcesSection({
       firstName: '',
       lastName: '',
       code: '',
-      className: presetClassName ?? (classes[0]?.name || ''),
+      className: kind === 'group' ? presetClassName ?? '' : presetClassName ?? (classes[0]?.name || ''),
+      memberIds: kind === 'group' ? [] : undefined,
       regime: kind === 'student' ? 'Demi-pensionnaire' : '',
       subject: '',
       detail: '',
@@ -229,6 +237,8 @@ export function ResourcesSection({
     if (item.kind === 'student' || item.kind === 'teacher') {
       const split = splitStudentName(item);
       setEditItem({ ...item, lastName: split.lastName, firstName: split.firstName });
+    } else if (item.kind === 'group') {
+      setEditItem({ ...item, memberIds: [...(item.memberIds || [])] });
     } else {
       setEditItem({ ...item });
     }
@@ -257,6 +267,7 @@ export function ResourcesSection({
         code: editItem.code?.trim() || '',
         className:
           editItem.kind === 'student' || editItem.kind === 'group' ? editItem.className || '' : '',
+        ...(editItem.kind === 'group' ? { memberIds: editItem.memberIds || [] } : {}),
         detail: editItem.detail?.trim() || '',
         email: editItem.email?.trim() || '',
         capacity: Number(editItem.capacity) || 0,
@@ -363,9 +374,14 @@ export function ResourcesSection({
                       <button
                         type="button"
                         onClick={() => handleOpenClassStudents(item)}
-                        className="text-left hover:text-[var(--accent-text)] hover:underline cursor-pointer"
+                        className="text-left hover:text-[var(--accent-text)] hover:underline cursor-pointer inline-flex items-center gap-2"
                       >
-                        {item.name}
+                        <span>{item.name}</span>
+                        {item.kind === 'group' && (
+                          <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                            Groupe
+                          </span>
+                        )}
                       </button>
                     ) : (
                       item.name
@@ -1381,7 +1397,16 @@ export function ResourcesSection({
                   >
                     Ouvrir dans Élèves
                   </button>
-                  {canManageRoster && (
+                  {canManageRoster && viewingClass.kind === 'group' && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEditRoster(viewingClass)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" /> Modifier les élèves
+                    </button>
+                  )}
+                  {canManageRoster && viewingClass.kind !== 'group' && (
                     <button
                       type="button"
                       onClick={() => handleOpenAddRoster('student', viewingClass.name)}
@@ -1416,6 +1441,7 @@ export function ResourcesSection({
                     <thead className="sticky top-0 bg-white dark:bg-[#131B24] z-10">
                       <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400">
                         <th className="py-2.5 px-4">Élève</th>
+                        {viewingClass.kind === 'group' && <th className="py-2.5 px-4">Classe</th>}
                         <th className="py-2.5 px-4">Naissance</th>
                         <th className="py-2.5 px-4">Régime</th>
                         <th className="py-2.5 px-4">Identifiant</th>
@@ -1429,6 +1455,11 @@ export function ResourcesSection({
                           <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-slate-100">
                             {st.name}
                           </td>
+                          {viewingClass.kind === 'group' && (
+                            <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-slate-300">
+                              {st.className || '—'}
+                            </td>
+                          )}
                           <td className="py-2.5 px-4 text-xs font-mono text-slate-500 whitespace-nowrap">
                             {st.birthDate ? (
                               <span className="inline-flex items-center gap-1">
@@ -1509,7 +1540,9 @@ export function ResourcesSection({
           <form
             onSubmit={submitRoster}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-6 space-y-4"
+            className={`w-full ${
+              editItem.kind === 'group' ? 'max-w-xl' : 'max-w-md'
+            } max-h-[90vh] overflow-y-auto bg-white dark:bg-[#131B24] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-6 space-y-4`}
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-lg font-bold">
@@ -1610,13 +1643,34 @@ export function ResourcesSection({
 
             {(editItem.kind === 'student' || editItem.kind === 'group') && (
               <div>
-                <label className="block text-[11px] font-medium mb-1">Classe</label>
+                <label className="block text-[11px] font-medium mb-1">
+                  {editItem.kind === 'group'
+                    ? 'Classe de rattachement (optionnel — laisser vide pour multi-classes)'
+                    : 'Classe'}
+                </label>
                 <ManagedSelect
                   listKey="classes"
                   value={editItem.className || ''}
                   onChange={(val) => setEditItem({ ...editItem, className: val })}
-                  emptyLabel="— Sélectionner une classe —"
+                  emptyLabel={
+                    editItem.kind === 'group'
+                      ? '— Multi-classes / élèves détachés —'
+                      : '— Sélectionner une classe —'
+                  }
                   className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-sm"
+                />
+              </div>
+            )}
+
+            {editItem.kind === 'group' && (
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
+                <StudentPicker
+                  students={allStudents}
+                  selectedIds={editItem.memberIds || []}
+                  onChange={(memberIds) => setEditItem({ ...editItem, memberIds })}
+                  classOptions={classes.map((c) => c.name)}
+                  label="Élèves détachés du groupe"
+                  maxSelected={60}
                 />
               </div>
             )}

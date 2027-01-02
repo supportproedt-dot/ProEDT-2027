@@ -139,6 +139,7 @@ export interface RosterItem {
   lastName?: string; // Nom de famille (élèves / humains)
   code?: string;
   className?: string;
+  memberIds?: string[]; // Élèves détachés rattachés individuellement (groupes)
   regime?: string; // Régime élève (Externe, Demi-pensionnaire, Interne...)
   subject?: string; // Matière principale (professeurs)
   detail?: string;
@@ -169,6 +170,7 @@ export interface ScheduleSlot {
   endTime: string;
   subject: string;
   className: string;
+  studentIds?: string[]; // Élèves détachés sélectionnés individuellement pour ce cours
   teacherName: string;
   roomName: string;
   status: SlotStatus;
@@ -293,6 +295,7 @@ export interface CommMeta {
   publishTargets?: string[];
   attachments?: CommAttachment[];
   recipientGroups?: string[];
+  recipientIds?: string[];
   recipientNames?: string[];
   menu?: WeeklyCanteenMenu;
   poll?: PollData;

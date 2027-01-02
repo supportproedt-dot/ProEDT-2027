@@ -14,6 +14,7 @@ import {
   Printer,
   RotateCcw,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import type {
@@ -51,6 +52,7 @@ import {
 } from '../../lib/portalUtils';
 import { ManagedSelect } from './ManagedSelect';
 import { ImportExportBar } from './ImportExportBar';
+import { StudentPicker } from './StudentPicker';
 import {
   exportCsv,
   exportJson,
@@ -145,6 +147,13 @@ export function TimetableSection({
   onOpenImportTab?: (text: string, file: File) => void;
 }) {
   const classes = useMemo(() => roster.filter((r) => r.kind === 'class'), [roster]);
+  const groups = useMemo(
+    () =>
+      roster
+        .filter((r) => r.kind === 'group')
+        .sort((a, b) => a.name.localeCompare(b.name, 'fr')),
+    [roster]
+  );
   const teachers = useMemo(() => roster.filter((r) => r.kind === 'teacher'), [roster]);
   const staffMembers = useMemo(
     () =>
@@ -160,6 +169,11 @@ export function TimetableSection({
         .sort((a, b) => a.name.localeCompare(b.name, 'fr')),
     [roster]
   );
+  const studentById = useMemo(() => {
+    const map = new Map<string, RosterItem>();
+    for (const s of students) map.set(s.id, s);
+    return map;
+  }, [students]);
   const rooms = useMemo(() => roster.filter((r) => r.kind === 'room'), [roster]);
   const subjects = useMemo(() => roster.filter((r) => r.kind === 'subject'), [roster]);
 
@@ -245,6 +259,7 @@ export function TimetableSection({
   // Edit / Create modal
   const [slotModal, setSlotModal] = useState<Partial<ScheduleSlot> | null>(null);
   const [slotIsEdit, setSlotIsEdit] = useState(false);
+  const [showDetachedPicker, setShowDetachedPicker] = useState(false);
   const [cancelDateInput, setCancelDateInput] = useState<string>(getTodayIso());
   const [autoRoomHint, setAutoRoomHint] = useState<{
     text: string;
@@ -327,6 +342,7 @@ export function TimetableSection({
             note: cur.slot.note || '',
             replacementTeacher: cur.slot.replacementTeacher || '',
             replacementRoom: cur.slot.replacementRoom || '',
+            studentIds: cur.slot.studentIds || [],
             id: cur.slot.id,
           },
           true
@@ -365,6 +381,7 @@ export function TimetableSection({
         note: slot.note || '',
         replacementTeacher: slot.replacementTeacher || '',
         replacementRoom: slot.replacementRoom || '',
+        studentIds: slot.studentIds || [],
         id: slot.id,
       },
       true
@@ -508,6 +525,14 @@ export function TimetableSection({
   const filteredSlots = useMemo(() => {
     const weekRange = getIsoWeekRange(refDateIso);
     const norm = (v?: string) => (v || '').trim().toLowerCase();
+    const studentGroupNames =
+      filterMode === 'student' && selectedStudent
+        ? new Set(
+            groups
+              .filter((g) => (g.memberIds || []).includes(selectedStudent.id))
+              .map((g) => norm(g.name))
+          )
+        : null;
     return schedule.filter((s) => {
       if (filterMode === 'class' && filterValue && norm(s.className) !== norm(filterValue)) {
         return false;
@@ -525,7 +550,10 @@ export function TimetableSection({
       if (filterMode === 'student') {
         if (!selectedStudent) return false;
         const stClass = norm(selectedStudent.className);
-        if (!stClass || norm(s.className) !== stClass) return false;
+        const matchesClass = Boolean(stClass && norm(s.className) === stClass);
+        const matchesDetached = Boolean((s.studentIds || []).includes(selectedStudent.id));
+        const matchesGroup = Boolean(studentGroupNames && studentGroupNames.has(norm(s.className)));
+        if (!matchesClass && !matchesDetached && !matchesGroup) return false;
       }
 
       const wt = s.weekType || 'AB';
@@ -546,7 +574,7 @@ export function TimetableSection({
       if (activeWeekFilter === 'B' && wt === 'A') return false;
       return true;
     });
-  }, [schedule, filterMode, filterValue, selectedStaff, selectedStudent, activeWeekFilter, refDateIso]);
+  }, [schedule, groups, filterMode, filterValue, selectedStaff, selectedStudent, activeWeekFilter, refDateIso]);
 
   const timeSlots = useMemo(() => {
     return [...settings.timeSlots].sort(
@@ -708,10 +736,12 @@ export function TimetableSection({
       note: '',
       replacementTeacher: '',
       replacementRoom: '',
+      studentIds: filterMode === 'student' && selectedStudent ? [selectedStudent.id] : [],
     };
     const pickedRoom =
       filterMode === 'room' && filterValue ? filterValue : applySmartRoom(initialDraft);
     setSlotIsEdit(false);
+    setShowDetachedPicker(filterMode === 'student' && Boolean(selectedStudent));
     setSlotModal({
       ...initialDraft,
       roomName: pickedRoom,
@@ -726,12 +756,15 @@ export function TimetableSection({
     }
     setSlotIsEdit(true);
     setAutoRoomHint(null);
+    const existingStudentIds = slot.studentIds ? [...slot.studentIds] : [];
+    setShowDetachedPicker(existingStudentIds.length > 0);
     setSlotModal({
       ...slot,
       weekType: slot.weekType || 'AB',
       isExceptional: Boolean(slot.isExceptional),
       exceptionDate: slot.exceptionDate || refDateIso,
       cancelledDates: slot.cancelledDates ? [...slot.cancelledDates] : [],
+      studentIds: existingStudentIds,
     });
     setCancelDateInput(refDateIso);
   };
@@ -757,6 +790,7 @@ export function TimetableSection({
       note: slot.note || '',
       replacementTeacher: '',
       replacementRoom: '',
+      studentIds: slot.studentIds ? [...slot.studentIds] : [],
     };
     await onSaveSlot(copy, false);
   };
@@ -797,6 +831,7 @@ export function TimetableSection({
         note: clipboardSlot.note || '',
         replacementTeacher: '',
         replacementRoom: '',
+        studentIds: clipboardSlot.studentIds ? [...clipboardSlot.studentIds] : [],
       },
       false
     );
@@ -828,6 +863,7 @@ export function TimetableSection({
         note: slot.note || '',
         replacementTeacher: '',
         replacementRoom: '',
+        studentIds: slot.studentIds || [],
       },
       true
     );
@@ -878,7 +914,15 @@ export function TimetableSection({
 
   const submitSlot = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!slotModal || !slotModal.subject?.trim() || !slotModal.className?.trim()) return;
+    const detachedIds = slotModal?.studentIds || [];
+    const resolvedClass =
+      slotModal?.className?.trim() ||
+      (detachedIds.length > 0
+        ? detachedIds.length === 1
+          ? studentById.get(detachedIds[0])?.name || 'Élève détaché'
+          : `Élèves détachés (${detachedIds.length})`
+        : '');
+    if (!slotModal || !slotModal.subject?.trim() || !resolvedClass) return;
     const isCancelledStatus = slotModal.status === 'cancelled';
     await onSaveSlot(
       {
@@ -887,7 +931,7 @@ export function TimetableSection({
         startTime: slotModal.startTime || '08:00',
         endTime: slotModal.endTime || '08:55',
         subject: slotModal.subject.trim(),
-        className: slotModal.className.trim(),
+        className: resolvedClass,
         teacherName: slotModal.teacherName?.trim() || 'À définir',
         roomName:
           slotModal.roomName?.trim() ||
@@ -913,10 +957,12 @@ export function TimetableSection({
         // Strictly NO auto-replacement when cancelled
         replacementTeacher: isCancelledStatus ? '' : slotModal.replacementTeacher || '',
         replacementRoom: isCancelledStatus ? '' : slotModal.replacementRoom || '',
+        studentIds: detachedIds,
       },
       slotIsEdit
     );
     setSlotModal(null);
+    setShowDetachedPicker(false);
     setAutoRoomHint(null);
   };
 
@@ -1233,8 +1279,22 @@ export function TimetableSection({
           {filterMode !== 'class' && displayRooms && ' · '}
           {displayRooms && <span className="font-mono">{roomDisplay}</span>}
         </div>
-        <div className={`${tertiaryTextCls} truncate leading-tight mt-0.5 pr-5`}>
-          {teacherDisplay}
+        <div className={`${tertiaryTextCls} flex items-center justify-between gap-1 leading-tight mt-0.5 pr-5`}>
+          <span className="truncate">{teacherDisplay}</span>
+          {slot.studentIds && slot.studentIds.length > 0 && (
+            <span
+              className={`shrink-0 inline-flex items-center gap-0.5 text-[8.5px] font-mono font-bold px-1 rounded ${
+                isNormalSolid
+                  ? lightSolid
+                    ? 'bg-black/10 text-slate-950'
+                    : 'bg-black/25 text-white'
+                  : 'bg-slate-200/90 dark:bg-slate-700 text-slate-800 dark:text-slate-100'
+              }`}
+              title={`${slot.studentIds.length} élève${slot.studentIds.length > 1 ? 's' : ''} détaché${slot.studentIds.length > 1 ? 's' : ''}`}
+            >
+              +{slot.studentIds.length} él.
+            </span>
+          )}
         </div>
         {!isAnnual && slot.isExceptional && (
           <div className={`mt-0.5 text-[9px] font-bold truncate ${primaryTextCls}`}>
@@ -2317,6 +2377,33 @@ export function TimetableSection({
               </div>
             )}
 
+            {infoSlot.studentIds && infoSlot.studentIds.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  <Users className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                  <span>
+                    Élèves détachés ({infoSlot.studentIds.length})
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto">
+                  {infoSlot.studentIds.map((sid) => {
+                    const st = studentById.get(sid);
+                    return (
+                      <span
+                        key={sid}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px]"
+                      >
+                        <span className="font-medium">{st ? st.name : sid}</span>
+                        {st?.className && (
+                          <span className="text-[10px] text-slate-500">({st.className})</span>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {infoSlot.note && (
               <div className="text-xs bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 rounded-lg p-3">
                 <span className="font-semibold">Note : </span>
@@ -2646,16 +2733,92 @@ export function TimetableSection({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-medium mb-1">Classe *</label>
+                <label className="block text-[11px] font-medium mb-1">
+                  Classe / Groupe{' '}
+                  {(slotModal.studentIds?.length || 0) > 0 ? '(optionnel si élèves détachés)' : '*'}
+                </label>
                 <ManagedSelect
                   listKey="classes"
-                  required
+                  required={(slotModal.studentIds?.length || 0) === 0}
                   value={slotModal.className || ''}
                   onChange={(val) => setSlotModal({ ...slotModal, className: val })}
                   emptyLabel="— Sélectionner une classe —"
                   className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
                 />
               </div>
+            </div>
+
+            {/* Groupes rapides & Élèves détachés */}
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                  <Users className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                  <span>
+                    Élèves détachés / Groupe
+                    {(slotModal.studentIds?.length || 0) > 0 && (
+                      <span className="ml-1 font-mono text-[10.5px] text-[var(--accent-text)]">
+                        ({slotModal.studentIds?.length})
+                      </span>
+                    )}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowDetachedPicker((v) => !v)}
+                  className="text-[11px] font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
+                >
+                  {showDetachedPicker ? 'Masquer la sélection' : 'Choisir des élèves'}
+                </button>
+              </div>
+
+              {groups.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10.5px] text-slate-500">Groupes :</span>
+                  {groups.map((grp) => {
+                    const isSelectedGroup =
+                      (slotModal.className || '').trim().toLowerCase() ===
+                      grp.name.trim().toLowerCase();
+                    const count = grp.memberIds?.length || 0;
+                    return (
+                      <button
+                        key={grp.id}
+                        type="button"
+                        onClick={() => {
+                          const members = grp.memberIds ? [...grp.memberIds] : [];
+                          setSlotModal({
+                            ...slotModal,
+                            className: grp.name,
+                            studentIds: members,
+                          });
+                          if (members.length > 0) setShowDetachedPicker(true);
+                        }}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-medium cursor-pointer transition-colors ${
+                          isSelectedGroup
+                            ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                            : 'bg-white dark:bg-[#0F161E] border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[var(--accent)]/60'
+                        }`}
+                      >
+                        <span>{grp.name}</span>
+                        {count > 0 && (
+                          <span className="font-mono text-[9.5px] opacity-80">({count})</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {showDetachedPicker && (
+                <StudentPicker
+                  students={students}
+                  selectedIds={slotModal.studentIds || []}
+                  onChange={(nextIds) => setSlotModal({ ...slotModal, studentIds: nextIds })}
+                  label="Élèves inscrits individuellement à ce cours"
+                  classOptions={classes.map((c) => c.name)}
+                  maxSelected={60}
+                  maxHeightClass="max-h-40"
+                />
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

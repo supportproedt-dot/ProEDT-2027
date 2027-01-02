@@ -155,7 +155,7 @@ service cloud.firestore {
     function isValidRosterItem(data, estId) {
       return data.keys().hasAll(['estId', 'kind', 'name', 'ownerId', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'estId', 'kind', 'name', 'firstName', 'lastName', 'code', 'className', 'regime', 'subject', 'detail',
+          'estId', 'kind', 'name', 'firstName', 'lastName', 'code', 'className', 'memberIds', 'regime', 'subject', 'detail',
           'email', 'capacity', 'average', 'birthDate', 'defaultRoom',
           'studentBookable', 'subjectColor',
           'accountLogin', 'accountPassword', 'accountSpace', 'accountActive', 'accountPasswordUpdatedAt',
@@ -168,6 +168,7 @@ service cloud.firestore {
         && isValidOptionalString(data, 'lastName', 80)
         && isValidOptionalString(data, 'code', 40)
         && isValidOptionalString(data, 'className', 60)
+        && isValidOptionalStringList(data, 'memberIds', 60)
         && isValidOptionalString(data, 'regime', 60)
         && isValidOptionalString(data, 'subject', 80)
         && isValidOptionalString(data, 'detail', 240)
@@ -196,7 +197,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'estId', 'day', 'startTime', 'endTime', 'subject',
-          'className', 'teacherName', 'roomName', 'status',
+          'className', 'studentIds', 'teacherName', 'roomName', 'status',
           'weekType', 'isExceptional', 'exceptionDate', 'cancelledDates', 'color',
           'note', 'replacementTeacher', 'replacementRoom',
           'ownerId', 'createdAt', 'updatedAt'
@@ -207,6 +208,7 @@ service cloud.firestore {
         && data.endTime is string && data.endTime.size() <= 10
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
         && data.className is string && data.className.size() >= 1 && data.className.size() <= 60
+        && isValidOptionalStringList(data, 'studentIds', 60)
         && data.teacherName is string && data.teacherName.size() <= 120
         && data.roomName is string && data.roomName.size() <= 60
         && data.status in ['normal', 'cancelled', 'replaced', 'room_changed']
@@ -545,7 +547,7 @@ service cloud.firestore {
             || (
               canManageEst(estId)
               && incoming().diff(existing()).affectedKeys().hasOnly([
-                'kind', 'name', 'firstName', 'lastName', 'code', 'className', 'regime', 'subject', 'detail',
+                'kind', 'name', 'firstName', 'lastName', 'code', 'className', 'memberIds', 'regime', 'subject', 'detail',
                 'email', 'capacity', 'average', 'birthDate', 'defaultRoom',
                 'studentBookable', 'subjectColor',
                 'accountLogin', 'accountPassword', 'accountSpace', 'accountActive', 'accountPasswordUpdatedAt',
@@ -579,7 +581,7 @@ service cloud.firestore {
             || (
               canManageEst(estId)
               && incoming().diff(existing()).affectedKeys().hasOnly([
-                'day', 'startTime', 'endTime', 'subject', 'className',
+                'day', 'startTime', 'endTime', 'subject', 'className', 'studentIds',
                 'teacherName', 'roomName', 'status', 'weekType',
                 'isExceptional', 'exceptionDate', 'cancelledDates',
                 'color', 'note', 'replacementTeacher', 'replacementRoom', 'updatedAt'

@@ -8,7 +8,6 @@ import {
   Paperclip,
   Pencil,
   Plus,
-  Search,
   Sparkles,
   Trash2,
   UtensilsCrossed,
@@ -30,6 +29,7 @@ import {
   safeUrl,
 } from '../../lib/portalUtils';
 import { useListManager } from './ManagedSelect';
+import { StudentPicker } from './StudentPicker';
 
 export function CommsSection({
   comms,
@@ -70,6 +70,12 @@ export function CommsSection({
   const publishTargetOptions = getOptions('publishTargets');
   const recipientGroupOptions = getOptions('recipientGroups');
   const classes = useMemo(() => roster.filter((r) => r.kind === 'class'), [roster]);
+  const groups = useMemo(() => roster.filter((r) => r.kind === 'group'), [roster]);
+  const studentContacts = useMemo(() => roster.filter((r) => r.kind === 'student'), [roster]);
+  const extraContacts = useMemo(
+    () => roster.filter((r) => r.kind === 'teacher' || r.kind === 'staff'),
+    [roster]
+  );
 
   // News state
   const [title, setTitle] = useState('');
@@ -87,8 +93,7 @@ export function CommsSection({
 
   // Messages recipients state
   const [recipientGroups, setRecipientGroups] = useState<string[]>(['Tous']);
-  const [recipientSearch, setRecipientSearch] = useState('');
-  const [recipientNames, setRecipientNames] = useState<string[]>([]);
+  const [recipientIds, setRecipientIds] = useState<string[]>([]);
 
   // Canteen weekly menu state
   const [menu, setMenu] = useState<WeeklyCanteenMenu>(() =>
@@ -103,21 +108,11 @@ export function CommsSection({
 
   const items = useMemo(() => comms.filter((c) => c.kind === kind), [comms, kind]);
 
-  const people = useMemo(
-    () =>
-      roster
-        .filter((r) => r.kind === 'student' || r.kind === 'teacher' || r.kind === 'staff')
-        .filter((r) => {
-          const q = recipientSearch.trim().toLowerCase();
-          if (!q) return true;
-          return (
-            r.name.toLowerCase().includes(q) ||
-            (r.className || '').toLowerCase().includes(q) ||
-            r.kind.includes(q)
-          );
-        }),
-    [roster, recipientSearch]
-  );
+  const contactById = useMemo(() => {
+    const map = new Map<string, RosterItem>();
+    for (const r of [...studentContacts, ...extraContacts]) map.set(r.id, r);
+    return map;
+  }, [studentContacts, extraContacts]);
 
   const toggleTarget = (t: string) => {
     setPublishTargets((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
@@ -135,12 +130,6 @@ export function CommsSection({
     });
   };
 
-  const toggleRecipientName = (name: string) => {
-    setRecipientNames((prev) =>
-      prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]
-    );
-  };
-
   const addAttachment = () => {
     if (!attLabel.trim() || !attUrl.trim()) return;
     setAttachments((prev) => [...prev, { label: attLabel.trim(), url: attUrl.trim() }]);
@@ -151,14 +140,27 @@ export function CommsSection({
   const handleSubmitNewsOrMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !body.trim()) return;
+    const resolvedRecipientNames = recipientIds
+      .map((id) => contactById.get(id)?.name || id)
+      .filter(Boolean);
     const meta: CommMeta =
       kind === 'news'
         ? { publishTargets, attachments }
-        : { recipientGroups, recipientNames, attachments };
+        : {
+            recipientGroups,
+            recipientIds,
+            recipientNames: resolvedRecipientNames,
+            attachments,
+          };
+    const activeGroupList =
+      recipientIds.length > 0 && recipientGroups.length === 1 && recipientGroups[0] === 'Tous'
+        ? []
+        : recipientGroups;
     const targetSummary =
       kind === 'news'
         ? publishTargets.join(', ')
-        : [...recipientGroups, ...recipientNames.slice(0, 3)].join(', ');
+        : [...activeGroupList, ...resolvedRecipientNames.slice(0, 3)].join(', ') +
+          (resolvedRecipientNames.length > 3 ? ` (+${resolvedRecipientNames.length - 3})` : '');
     await onSaveComm(
       {
         kind,
@@ -173,7 +175,8 @@ export function CommsSection({
     setTitle('');
     setBody('');
     setAttachments([]);
-    setRecipientNames([]);
+    setRecipientIds([]);
+    setRecipientGroups(['Tous']);
   };
 
   const handleSaveMenu = async (e: React.FormEvent) => {
@@ -350,67 +353,47 @@ export function CommsSection({
                   )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {[...recipientGroupOptions, ...classes.map((c) => c.name)].map((g) => (
+                  {[
+                    ...recipientGroupOptions.map((g) => ({ key: g, label: g, isGroup: false })),
+                    ...classes.map((c) => ({ key: c.name, label: c.name, isGroup: false })),
+                    ...groups.map((grp) => ({
+                      key: grp.name,
+                      label:
+                        grp.memberIds && grp.memberIds.length > 0
+                          ? `${grp.name} (${grp.memberIds.length} él.)`
+                          : grp.name,
+                      isGroup: true,
+                    })),
+                  ].map((item) => (
                     <button
-                      key={g}
+                      key={`${item.isGroup ? 'grp-' : ''}${item.key}`}
                       type="button"
-                      onClick={() => toggleGroup(g)}
+                      onClick={() => toggleGroup(item.key)}
                       className={`px-2.5 py-1 rounded-lg border text-xs cursor-pointer ${
-                        recipientGroups.includes(g)
+                        recipientGroups.includes(item.key)
                           ? 'bg-[var(--accent)] text-white border-[var(--accent)] font-semibold'
-                          : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                          : item.isGroup
+                            ? 'border-[var(--accent)]/50 text-[var(--accent-text)] bg-[var(--accent-soft)]/40'
+                            : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
                       }`}
                     >
-                      {g}
+                      {item.label}
                     </button>
                   ))}
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Sélection individuelle ({recipientNames.length} sélectionné
-                    {recipientNames.length > 1 ? 's' : ''})
-                  </span>
-                  <div className="relative w-56">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="search"
-                      value={recipientSearch}
-                      onChange={(e) => setRecipientSearch(e.target.value)}
-                      placeholder="Filtrer élève / prof…"
-                      className="w-full pl-8 pr-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F161E] text-xs"
-                    />
-                  </div>
-                </div>
-                <div className="max-h-32 overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-lg p-2 flex flex-wrap gap-1.5">
-                  {people.length === 0 ? (
-                    <span className="text-xs text-slate-400">Aucun contact correspondant.</span>
-                  ) : (
-                    people.slice(0, 60).map((p) => {
-                      const active = recipientNames.includes(p.name);
-                      return (
-                        <label
-                          key={p.id}
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] cursor-pointer ${
-                            active
-                              ? 'bg-[var(--accent-soft)] border-[var(--accent)] font-semibold'
-                              : 'border-slate-200 dark:border-slate-700'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={active}
-                            onChange={() => toggleRecipientName(p.name)}
-                          />
-                          {p.name}
-                          {p.className ? ` (${p.className})` : ''}
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
+                <StudentPicker
+                  students={studentContacts}
+                  extraContacts={extraContacts}
+                  selectedIds={recipientIds}
+                  onChange={setRecipientIds}
+                  classOptions={classes.map((c) => c.name)}
+                  label="Sélection individuelle (élèves détachés, professeurs, personnels)"
+                  maxSelected={120}
+                  maxHeightClass="max-h-40"
+                />
               </div>
             </div>
           )}
