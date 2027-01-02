@@ -174,6 +174,14 @@ export function TimetableSection({
     for (const s of students) map.set(s.id, s);
     return map;
   }, [students]);
+  const groupByName = useMemo(() => {
+    const map = new Map<string, RosterItem>();
+    for (const g of groups) {
+      const k = (g.name || '').trim().toLowerCase();
+      if (k) map.set(k, g);
+    }
+    return map;
+  }, [groups]);
   const rooms = useMemo(() => roster.filter((r) => r.kind === 'room'), [roster]);
   const subjects = useMemo(() => roster.filter((r) => r.kind === 'subject'), [roster]);
 
@@ -525,6 +533,20 @@ export function TimetableSection({
   const filteredSlots = useMemo(() => {
     const weekRange = getIsoWeekRange(refDateIso);
     const norm = (v?: string) => (v || '').trim().toLowerCase();
+    const targetClassNorm = filterMode === 'class' ? norm(filterValue) : '';
+    const classGroupNames =
+      filterMode === 'class' && targetClassNorm
+        ? new Set(
+            groups
+              .filter((g) => {
+                if (norm(g.className) === targetClassNorm) return true;
+                return (g.memberIds || []).some(
+                  (sid) => norm(studentById.get(sid)?.className) === targetClassNorm
+                );
+              })
+              .map((g) => norm(g.name))
+          )
+        : null;
     const studentGroupNames =
       filterMode === 'student' && selectedStudent
         ? new Set(
@@ -534,8 +556,14 @@ export function TimetableSection({
           )
         : null;
     return schedule.filter((s) => {
-      if (filterMode === 'class' && filterValue && norm(s.className) !== norm(filterValue)) {
-        return false;
+      if (filterMode === 'class' && targetClassNorm) {
+        const sClassNorm = norm(s.className);
+        const matchesClass = sClassNorm === targetClassNorm;
+        const matchesGroup = Boolean(classGroupNames && classGroupNames.has(sClassNorm));
+        const matchesDetached = (s.studentIds || []).some(
+          (sid) => norm(studentById.get(sid)?.className) === targetClassNorm
+        );
+        if (!matchesClass && !matchesGroup && !matchesDetached) return false;
       }
       if (filterMode === 'teacher' && filterValue && norm(s.teacherName) !== norm(filterValue)) {
         return false;
@@ -574,7 +602,7 @@ export function TimetableSection({
       if (activeWeekFilter === 'B' && wt === 'A') return false;
       return true;
     });
-  }, [schedule, groups, filterMode, filterValue, selectedStaff, selectedStudent, activeWeekFilter, refDateIso]);
+  }, [schedule, groups, studentById, filterMode, filterValue, selectedStaff, selectedStudent, activeWeekFilter, refDateIso]);
 
   const timeSlots = useMemo(() => {
     return [...settings.timeSlots].sort(
@@ -1160,6 +1188,13 @@ export function TimetableSection({
           ? 'text-amber-900/75 dark:text-amber-200/75'
           : 'text-sky-900/75 dark:text-sky-200/75';
 
+    const slotClassNorm = (slot.className || '').trim().toLowerCase();
+    const isGroupSlot =
+      groupByName.has(slotClassNorm) || Boolean(slot.studentIds && slot.studentIds.length > 0);
+    const showSlotClassName =
+      filterMode !== 'class' ||
+      (isGroupSlot && slotClassNorm !== (filterValue || '').trim().toLowerCase());
+
     return (
       <div
         key={slot.id}
@@ -1260,23 +1295,39 @@ export function TimetableSection({
           >
             {slot.subject}
           </span>
-          {showDurationBadge && (
-            <span
-              className={`shrink-0 font-mono text-[8.5px] font-bold px-1 rounded ${
-                isNormalSolid
-                  ? lightSolid
-                    ? 'bg-black/10 text-slate-950'
-                    : 'bg-black/25 text-white'
-                  : 'bg-slate-200/90 dark:bg-slate-700 text-slate-800 dark:text-slate-100'
-              }`}
-            >
-              {formatDurationCompact(actualDuration)}
-            </span>
-          )}
+          <div className="shrink-0 flex items-center gap-0.5">
+            {isGroupSlot && (
+              <span
+                className={`text-[8px] font-bold uppercase tracking-wide px-1 rounded leading-tight ${
+                  isNormalSolid
+                    ? lightSolid
+                      ? 'bg-black/15 text-slate-950'
+                      : 'bg-white/25 text-white'
+                    : 'bg-slate-200/90 dark:bg-slate-700 text-slate-800 dark:text-slate-100'
+                }`}
+                title="Cours de groupe"
+              >
+                Groupe
+              </span>
+            )}
+            {showDurationBadge && (
+              <span
+                className={`font-mono text-[8.5px] font-bold px-1 rounded leading-tight ${
+                  isNormalSolid
+                    ? lightSolid
+                      ? 'bg-black/10 text-slate-950'
+                      : 'bg-black/25 text-white'
+                    : 'bg-slate-200/90 dark:bg-slate-700 text-slate-800 dark:text-slate-100'
+                }`}
+              >
+                {formatDurationCompact(actualDuration)}
+              </span>
+            )}
+          </div>
         </div>
         <div className={`${secondaryTextCls} truncate leading-tight mt-0.5`}>
-          {filterMode !== 'class' && <span className="font-semibold">{slot.className}</span>}
-          {filterMode !== 'class' && displayRooms && ' · '}
+          {showSlotClassName && <span className="font-semibold">{slot.className}</span>}
+          {showSlotClassName && displayRooms && ' · '}
           {displayRooms && <span className="font-mono">{roomDisplay}</span>}
         </div>
         <div className={`${tertiaryTextCls} flex items-center justify-between gap-1 leading-tight mt-0.5 pr-5`}>
@@ -2319,9 +2370,20 @@ export function TimetableSection({
 
             <dl className="grid grid-cols-2 gap-3 text-xs border-y border-slate-100 dark:border-slate-800 py-3">
               <div>
-                <dt className="text-slate-400">Classe</dt>
-                <dd className="font-semibold text-slate-900 dark:text-slate-100">
-                  {infoSlot.className}
+                <dt className="text-slate-400">
+                  {groupByName.has((infoSlot.className || '').trim().toLowerCase()) ||
+                  (infoSlot.studentIds && infoSlot.studentIds.length > 0)
+                    ? 'Groupe / Classe'
+                    : 'Classe'}
+                </dt>
+                <dd className="font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5 flex-wrap">
+                  <span>{infoSlot.className}</span>
+                  {(groupByName.has((infoSlot.className || '').trim().toLowerCase()) ||
+                    (infoSlot.studentIds && infoSlot.studentIds.length > 0)) && (
+                    <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                      Groupe
+                    </span>
+                  )}
                 </dd>
               </div>
               <div>
