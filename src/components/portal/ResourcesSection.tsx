@@ -10,6 +10,7 @@ import {
   Plus,
   Search,
   Trash2,
+  UserMinus,
   Users,
   X,
 } from 'lucide-react';
@@ -114,6 +115,10 @@ export function ResourcesSection({
   // Class students consultation modal
   const [viewingClass, setViewingClass] = useState<RosterItem | null>(null);
   const [classStudentSearch, setClassStudentSearch] = useState('');
+  const liveViewingClass = useMemo(
+    () => (viewingClass ? roster.find((r) => r.id === viewingClass.id) || null : null),
+    [viewingClass, roster]
+  );
 
   // Room reservation form
   const rooms = useMemo(() => roster.filter((r) => r.kind === 'room'), [roster]);
@@ -184,7 +189,8 @@ export function ResourcesSection({
   };
 
   const getStudentsForClass = (cls: RosterItem): RosterItem[] => {
-    if (cls.kind === 'group' && cls.memberIds && cls.memberIds.length > 0) {
+    if (cls.kind === 'group' && Array.isArray(cls.memberIds)) {
+      if (cls.memberIds.length === 0) return [];
       const idSet = new Set(cls.memberIds);
       return allStudents
         .filter((s) => idSet.has(s.id))
@@ -203,6 +209,37 @@ export function ResourcesSection({
         ? direct
         : allStudents.filter((s) => (s.className || '').trim().toLowerCase() === parentName);
     return matched.sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+  };
+
+  const handleRemoveStudentFromGroup = async (group: RosterItem, studentId: string) => {
+    const baseIds = Array.isArray(group.memberIds)
+      ? group.memberIds
+      : getStudentsForClass(group).map((s) => s.id);
+    const nextMemberIds = baseIds.filter((id) => id !== studentId);
+    await onSaveRoster(
+      {
+        id: group.id,
+        kind: 'group',
+        name: group.name,
+        code: group.code || '',
+        className: group.className || '',
+        memberIds: nextMemberIds,
+        detail: group.detail || '',
+        email: group.email || '',
+        capacity: group.capacity ?? 0,
+        average: group.average ?? 0,
+        birthDate: group.birthDate || '',
+        defaultRoom: group.defaultRoom || '',
+        studentBookable: Boolean(group.studentBookable),
+        subjectColor: group.subjectColor || '',
+        accountLogin: group.accountLogin,
+        accountPassword: group.accountPassword,
+        accountSpace: group.accountSpace,
+        accountActive: group.accountActive,
+        accountPasswordUpdatedAt: group.accountPasswordUpdatedAt,
+      },
+      true
+    );
   };
 
   const handleOpenClassStudents = (cls: RosterItem) => {
@@ -238,7 +275,10 @@ export function ResourcesSection({
       const split = splitStudentName(item);
       setEditItem({ ...item, lastName: split.lastName, firstName: split.firstName });
     } else if (item.kind === 'group') {
-      setEditItem({ ...item, memberIds: [...(item.memberIds || [])] });
+      const initialMembers = Array.isArray(item.memberIds)
+        ? [...item.memberIds]
+        : getStudentsForClass(item).map((s) => s.id);
+      setEditItem({ ...item, memberIds: initialMembers });
     } else {
       setEditItem({ ...item });
     }
@@ -1264,8 +1304,8 @@ export function ResourcesSection({
       )}
 
       {/* Class students consultation modal */}
-      {viewingClass && (() => {
-        const classStudents = getStudentsForClass(viewingClass);
+      {liveViewingClass && (() => {
+        const classStudents = getStudentsForClass(liveViewingClass);
         const cq = classStudentSearch.trim().toLowerCase();
         const filteredStudents = classStudents.filter(
           (s) =>
@@ -1288,7 +1328,7 @@ export function ResourcesSection({
             return [
               split.lastName,
               split.firstName,
-              s.className || viewingClass.name,
+              s.className || liveViewingClass.name,
               s.birthDate || '',
               s.regime || '',
               s.detail || '',
@@ -1320,16 +1360,16 @@ export function ResourcesSection({
                   </div>
                   <div className="min-w-0">
                     <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100 truncate">
-                      Élèves — {viewingClass.name}
+                      Élèves — {liveViewingClass.name}
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {viewingClass.kind === 'group' ? 'Groupe' : 'Classe'}
-                      {viewingClass.code ? ` · Code ${viewingClass.code}` : ''}
-                      {viewingClass.className ? ` · Rattachement ${viewingClass.className}` : ''}
+                      {liveViewingClass.kind === 'group' ? 'Groupe' : 'Classe'}
+                      {liveViewingClass.code ? ` · Code ${liveViewingClass.code}` : ''}
+                      {liveViewingClass.className ? ` · Rattachement ${liveViewingClass.className}` : ''}
                       {' · '}
                       <span className="font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
                         {classStudents.length}
-                        {viewingClass.capacity ? ` / ${viewingClass.capacity}` : ''} élève
+                        {liveViewingClass.capacity ? ` / ${liveViewingClass.capacity}` : ''} élève
                         {classStudents.length > 1 ? 's' : ''}
                       </span>
                     </p>
@@ -1361,7 +1401,7 @@ export function ResourcesSection({
                     disabled={filteredStudents.length === 0}
                     onClick={() =>
                       exportCsv(
-                        `eleves_${slugifyFilename(viewingClass.name)}.csv`,
+                        `eleves_${slugifyFilename(liveViewingClass.name)}.csv`,
                         exportHeaders,
                         exportRows()
                       )
@@ -1375,7 +1415,7 @@ export function ResourcesSection({
                     disabled={filteredStudents.length === 0}
                     onClick={() =>
                       exportPdfTable({
-                        title: `Liste des élèves — ${viewingClass.name}`,
+                        title: `Liste des élèves — ${liveViewingClass.name}`,
                         estName: est.name,
                         headers: exportHeaders,
                         rows: exportRows(),
@@ -1388,7 +1428,7 @@ export function ResourcesSection({
                   <button
                     type="button"
                     onClick={() => {
-                      const clsName = viewingClass.name;
+                      const clsName = liveViewingClass.name;
                       setViewingClass(null);
                       setSearch(clsName);
                       setSubTab('eleves');
@@ -1397,19 +1437,19 @@ export function ResourcesSection({
                   >
                     Ouvrir dans Élèves
                   </button>
-                  {canManageRoster && viewingClass.kind === 'group' && (
+                  {canManageRoster && liveViewingClass.kind === 'group' && (
                     <button
                       type="button"
-                      onClick={() => handleOpenEditRoster(viewingClass)}
+                      onClick={() => handleOpenEditRoster(liveViewingClass)}
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
                     >
                       <Pencil className="w-3.5 h-3.5" /> Modifier les élèves
                     </button>
                   )}
-                  {canManageRoster && viewingClass.kind !== 'group' && (
+                  {canManageRoster && liveViewingClass.kind !== 'group' && (
                     <button
                       type="button"
-                      onClick={() => handleOpenAddRoster('student', viewingClass.name)}
+                      onClick={() => handleOpenAddRoster('student', liveViewingClass.name)}
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" /> Ajouter un élève
@@ -1423,17 +1463,27 @@ export function ResourcesSection({
                   <div className="p-10 text-center space-y-3">
                     <p className="text-sm text-slate-500 dark:text-slate-400">
                       {classStudents.length === 0
-                        ? `Aucun élève affecté à « ${viewingClass.name} ».`
+                        ? `Aucun élève affecté à « ${liveViewingClass.name} ».`
                         : 'Aucun élève ne correspond à votre recherche.'}
                     </p>
                     {canManageRoster && classStudents.length === 0 && (
-                      <button
-                        type="button"
-                        onClick={() => handleOpenAddRoster('student', viewingClass.name)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" /> Ajouter un élève dans cette classe
-                      </button>
+                      liveViewingClass.kind === 'group' ? (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditRoster(liveViewingClass)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> Sélectionner des élèves pour ce groupe
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenAddRoster('student', liveViewingClass.name)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> Ajouter un élève dans cette classe
+                        </button>
+                      )
                     )}
                   </div>
                 ) : (
@@ -1441,7 +1491,7 @@ export function ResourcesSection({
                     <thead className="sticky top-0 bg-white dark:bg-[#131B24] z-10">
                       <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400">
                         <th className="py-2.5 px-4">Élève</th>
-                        {viewingClass.kind === 'group' && <th className="py-2.5 px-4">Classe</th>}
+                        {liveViewingClass.kind === 'group' && <th className="py-2.5 px-4">Classe</th>}
                         <th className="py-2.5 px-4">Naissance</th>
                         <th className="py-2.5 px-4">Régime</th>
                         <th className="py-2.5 px-4">Identifiant</th>
@@ -1455,7 +1505,7 @@ export function ResourcesSection({
                           <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-slate-100">
                             {st.name}
                           </td>
-                          {viewingClass.kind === 'group' && (
+                          {liveViewingClass.kind === 'group' && (
                             <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-slate-300">
                               {st.className || '—'}
                             </td>
@@ -1489,14 +1539,26 @@ export function ResourcesSection({
                               >
                                 <Pencil className="w-3.5 h-3.5" />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => onDeleteRoster(st.id)}
-                                aria-label={`Supprimer ${st.name}`}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {liveViewingClass.kind === 'group' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveStudentFromGroup(liveViewingClass, st.id)}
+                                  title="Retirer du groupe (l’élève reste dans sa classe)"
+                                  aria-label={`Retirer ${st.name} du groupe`}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/30 cursor-pointer"
+                                >
+                                  <UserMinus className="w-3.5 h-3.5" />
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteRoster(st.id)}
+                                  aria-label={`Supprimer ${st.name}`}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </td>
                           )}
                         </tr>
